@@ -1,177 +1,234 @@
+/**
+ * Fast Chat — client logic
+ * Firebase Realtime Database + Email/Password Auth.
+ */
+
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
-  getDatabase, ref, set, push, update, remove, get, onValue, onDisconnect,
-  serverTimestamp, query, limitToLast,
+  getDatabase,
+  ref,
+  onValue,
+  onChildAdded,
+  push,
+  set,
+  update,
+  remove,
+  get,
+  onDisconnect,
+  serverTimestamp,
+  query,
+  limitToLast,
+  orderByChild,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 import {
-  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
-  signInWithEmailAndPassword, signOut, updateProfile, sendPasswordResetEmail,
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateProfile,
+  signOut,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+
 import { firebaseConfig } from './firebase-config.js';
-import { t, initLang, getLang, toggleLang, applyI18n } from './i18n.js?v=5';
+import { t, initLang, getLang, setLang, applyI18n } from './i18n.js?v=6';
 
-const NAME_KEY = 'fastchat.name';
-const ROOM_KEY = 'fastchat.room';
-const NOTIFY_KEY = 'fastchat.notify';
-const MAX_LEN = 1000;
-const HISTORY = 120;
-const MAX_IMAGE_BYTES = 620 * 1024;
+/* ------------------------------------------------------------------ */
+/* boot                                                                */
+/* ------------------------------------------------------------------ */
 
-const state = {
-  db: null,
-  auth: null,
-  user: null,
-  uid: '',
-  name: '',
-  roomId: '',
-  started: false,
-  status: 'connecting',
-  rooms: {},
-  messages: [],
-  presence: {},
-  typing: {},
-  seen: {},
-  knownIds: new Set(),
-  imgCache: new Map(),
-  loadedOnce: false,
-  notify: localStorage.getItem(NOTIFY_KEY) === 'on',
-  unsubs: [],
-  globalUnsubs: [],
-  typingTimer: null,
-  lastMsgId: '',
-};
+const configured = firebaseConfig && firebaseConfig.databaseURL && firebaseConfig.apiKey;
+
+let app = null;
+let db = null;
+let auth = null;
+
+if (configured) {
+  app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  auth = getAuth(app);
+}
 
 const els = {};
-const $ = (id) => document.getElementById(id);
+const state = {
+  user: null,
+  roomId: null,
+  rooms: {},
+  messages: {},
+  typing: {},
+  presence: {},
+  status: 'connecting',
+  unsubRooms: null,
+  unsubMessages: null,
+  unsubTyping: null,
+  unsubPresence: null,
+  unsubStatus: null,
+  typingTimer: null,
+  lastTypingSent: 0,
+  seenCount: 0,
+  sending: false,
+};
 
-/* ---------- helpers ---------- */
+const MAX_CHARS = 1000;
+const MAX_IMAGE_CHARS = 900000;
+const BUBBLE_LIMIT = 200;
 
-const rand = (n) => Math.random().toString(36).slice(2, 2 + n);
+/* ------------------------------------------------------------------ */
+/* small helpers                                                       */
+/* ------------------------------------------------------------------ */
 
-function locale() {
-  return getLang() === 'zh' ? 'zh-CN' : 'en-US';
+function $(id) {
+  return document.getElementById(id);
 }
 
-function hueOf(s) {
+function cacheEls() {
+  [
+    'setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
+    'loginBtn', 'registerBtn', 'resetBtn', 'authSettings', 'settingsBtn', 'app', 'scrim',
+    'sidebar', 'myAvatar', 'myName', 'editName', 'logoutBtn', 'statusDot',
+    'newRoom', 'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
+    'notifyBtn', 'shareBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn',
+    'imageInput', 'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput',
+    'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast',
+    'settingsModal', 'setLangEn', 'setLangZh',
+  ].forEach((id) => { els[id] = $(id); });
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Only http(s) URLs are rendered as images. */
+function safeUrl(u) {
+  return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : '';
+}
+
+/** Turn a base64 payload into a data URL, refusing anything that is not an image. */
+function imageSrc(b64) {
+  if (!b64 || typeof b64 !== 'string') return '';
+  if (b64.startsWith('data:image/')) return safeDataUrl(b64);
+  if (b64.startsWith('/9j/')) return 'data:image/jpeg;base64,' + b64;
+  if (b64.startsWith('iVBOR')) return 'data:image/png;base64,' + b64;
+  if (b64.startsWith('R0lGOD')) return 'data:image/gif;base64,' + b64;
+  if (b64.startsWith('UklGR')) return 'data:image/webp;base64,' + b64;
+  return '';
+}
+
+function safeDataUrl(u) {
+  return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
+}
+
+function initial(name) {
+  const s = String(name || '?').trim();
+  return s ? s[0].toUpperCase() : '?';
+}
+
+function avatarColor(seed) {
   let h = 0;
-  for (const ch of String(s || '?')) h = (h * 31 + ch.codePointAt(0)) % 360;
-  return h;
-}
-
-function initial(s) {
-  const v = String(s || '?').trim();
-  return (v.charAt(0) || '?').toUpperCase();
+  for (const ch of String(seed || 'x')) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 62% 46%)`;
 }
 
 function fmtTime(ts) {
-  return new Date(ts || Date.now()).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString(getLang() === 'zh' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' });
 }
 
 function dayKey(ts) {
-  const d = new Date(ts || Date.now());
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-function dayLabel(ts) {
-  const d = new Date(ts || Date.now());
-  const today = new Date();
-  const yest = new Date();
-  yest.setDate(today.getDate() - 1);
-  if (dayKey(d) === dayKey(today)) return t('day.today');
-  if (dayKey(d) === dayKey(yest)) return t('day.yesterday');
-  const s = d.toLocaleDateString(locale(), { month: 'long', day: 'numeric' });
-  if (d.getFullYear() === today.getFullYear()) return s;
-  return getLang() === 'zh' ? `${d.getFullYear()}年${s}` : `${s}, ${d.getFullYear()}`;
+function fmtDay(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const y = new Date(now.getTime() - 86400000);
+  if (dayKey(ts) === dayKey(now.getTime())) return t('day.today');
+  if (dayKey(ts) === dayKey(y.getTime())) return t('day.yesterday');
+  return d.toLocaleDateString(getLang() === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
 }
 
-function slugify(v) {
-  const s = String(v || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[.#$\[\]\/]/g, '')
-    .replace(/\s+/g, '-')
-    .slice(0, 24);
-  return s || 'r' + rand(5);
+function randomName() {
+  const pool = ['Nova', 'Echo', 'Pippin', 'Juno', 'Milo', 'Sora', 'Atlas', 'Luna', 'Kai', 'Iris'];
+  const suffix = Math.floor(10 + Math.random() * 90);
+  return `${pool[Math.floor(Math.random() * pool.length)]}${suffix}`;
 }
 
-function isEmail(v) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
-}
-
-function toast(msg) {
+function toast(msg, ms = 2200) {
+  clearTimeout(state.toastTimer);
   els.toast.textContent = msg;
   els.toast.hidden = false;
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => { els.toast.hidden = true; }, 2400);
+  requestAnimationFrame(() => els.toast.classList.add('show'));
+  state.toastTimer = setTimeout(() => {
+    els.toast.classList.remove('show');
+    setTimeout(() => { els.toast.hidden = true; }, 220);
+  }, ms);
 }
 
-/* ---------- boot ---------- */
-
-function cacheEls() {
-  ['setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
-    'loginBtn', 'registerBtn', 'resetBtn', 'authLang', 'langBtn', 'app', 'scrim',
-    'sidebar', 'myAvatar', 'myName', 'editName', 'logoutBtn', 'statusDot', 'newRoom',
-    'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing', 'shareBtn',
-    'notifyBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn', 'imageInput',
-    'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput',
-    'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast']
-    .forEach((id) => { els[id] = $(id); });
+function floatToast(text, who) {
+  const box = document.createElement('div');
+  box.className = 'toast-item';
+  box.innerHTML = `<b>${escapeHtml(who || t('msg.someone'))}</b><span>${escapeHtml(text)}</span>`;
+  box.addEventListener('click', () => {
+    box.remove();
+    if (els.app.hidden) return;
+    scrollToBottom(true);
+  });
+  els.toasts.appendChild(box);
+  requestAnimationFrame(() => box.classList.add('show'));
+  setTimeout(() => {
+    box.classList.remove('show');
+    setTimeout(() => box.remove(), 240);
+  }, 3600);
 }
 
-function isConfigured() {
-  return Boolean(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.databaseURL);
+function openModal(id) {
+  const m = document.getElementById(id);
+  if (m) m.hidden = false;
 }
 
-function boot() {
-  cacheEls();
-  initLang();
-  applyI18n();
-  updateLangBtn();
-  bindUI();
-  refreshNotifyBtn();
+function closeModal(id) {
+  const m = document.getElementById(id);
+  if (m) m.hidden = true;
+}
 
-  if (!isConfigured()) {
-    els.setup.hidden = false;
-    els.authView.hidden = true;
-    els.app.hidden = true;
-    return;
+/* ------------------------------------------------------------------ */
+/* connection status                                                   */
+/* ------------------------------------------------------------------ */
+
+function setStatus(mode) {
+  state.status = mode;
+  if (els.statusDot) els.statusDot.dataset.state = mode;
+  if (els.connText) {
+    els.connText.dataset.i18n =
+      mode === 'online' ? 'status.online' : mode === 'offline' ? 'status.offline' : 'status.connecting';
+    els.connText.textContent = t(els.connText.dataset.i18n);
   }
-  els.setup.hidden = true;
-
-  const app = initializeApp(firebaseConfig);
-  state.db = getDatabase(app);
-  state.auth = getAuth(app);
-
-  onAuthStateChanged(state.auth, (user) => {
-    if (user) {
-      enterChat(user).catch((err) => {
-        console.error(err);
-        showAuth();
-        showAuthError(t('err.get.in'));
-      });
-    } else {
-      showAuth();
-    }
-  });
 }
 
-function updateLangBtn() {
+/* ------------------------------------------------------------------ */
+/* language                                                            */
+/* ------------------------------------------------------------------ */
+
+function updateLangUI() {
   const zh = getLang() === 'zh';
-  // the label always shows the language you would switch TO
-  const label = zh ? 'EN' : '中文';
-  const tip = zh ? 'Switch to English' : '切换到中文';
-  [els.langBtn, els.authLang].forEach((btn) => {
-    if (!btn) return;
-    btn.textContent = label;
-    btn.title = tip;
-  });
+  if (els.setLangZh) els.setLangZh.className = zh ? 'primary' : 'ghost';
+  if (els.setLangEn) els.setLangEn.className = zh ? 'ghost' : 'primary';
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
 }
 
-function onToggleLang() {
-  toggleLang();
+function applyLangToUi() {
   applyI18n();
-  updateLangBtn();
+  updateLangUI();
   refreshNotifyBtn();
   setStatus(state.status || 'connecting');
   if (els.app.hidden) {
@@ -185,812 +242,763 @@ function onToggleLang() {
   renderPresence();
 }
 
-function showAuth() {
-  stopChat();
-  els.app.hidden = true;
-  els.authView.hidden = false;
-  els.setup.hidden = true;
-  els.passwordInput.value = '';
-  setAuthBusy(false);
-  document.title = t('title.login');
-  els.emailInput.focus();
+function onSetLang(lang) {
+  if (getLang() !== lang) {
+    setLang(lang);
+    applyLangToUi();
+  }
+  closeModal('settingsModal');
 }
 
-async function enterChat(user) {
-  state.user = user;
-  state.uid = user.uid;
-  state.name = user.displayName || String(user.email || 'me').split('@')[0];
-  els.authView.hidden = true;
-  els.app.hidden = false;
-  renderMe();
-  if (state.started) return;
-  state.started = true;
+/* ------------------------------------------------------------------ */
+/* auth                                                                */
+/* ------------------------------------------------------------------ */
 
-  setStatus('connecting');
-  watchConnection();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-  const fromHash = decodeURIComponent(location.hash.slice(1));
-  const room = fromHash || localStorage.getItem(ROOM_KEY) || 'lobby';
-  await Promise.race([watchRooms(), new Promise((r) => setTimeout(r, 2500))]);
-  joinRoom(room);
-
-  setInterval(() => {
-    if (Object.keys(state.typing).length) renderTyping();
-  }, 2000);
+function isEmail(v) {
+  return EMAIL_RE.test(String(v || '').trim());
 }
 
-function stopChat() {
-  leaveRoom();
-  state.globalUnsubs.forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
-  state.globalUnsubs = [];
-  state.started = false;
-  state.uid = '';
-  state.user = null;
-  state.rooms = {};
-  state.knownIds = new Set();
+function authError(msg) {
+  if (!msg) {
+    els.authError.hidden = true;
+    els.authError.textContent = '';
+    return;
+  }
+  els.authError.hidden = false;
+  els.authError.textContent = msg;
 }
 
-/* ---------- auth ---------- */
-
-function showAuthError(msg) {
-  els.authError.textContent = msg || '';
-  els.authError.hidden = !msg;
+function authMessage(code) {
+  const map = {
+    'auth/invalid-email': 'err.invalid.email',
+    'auth/missing-password': 'err.missing.password',
+    'auth/weak-password': 'err.weak.password',
+    'auth/email-already-in-use': 'err.email.in.use',
+    'auth/user-not-found': 'err.user.notfound',
+    'auth/wrong-password': 'err.wrong.password',
+    'auth/invalid-credential': 'err.invalid.credential',
+    'auth/too-many-requests': 'err.too.many',
+    'auth/network-request-failed': 'err.network',
+    'auth/operation-not-allowed': 'err.not.allowed',
+  };
+  return map[code] ? t(map[code]) : t('err.signin.failed', { msg: t('err.unknown') });
 }
 
-function setAuthBusy(busy) {
+function setAuthBusy(busy, which) {
   els.loginBtn.disabled = busy;
   els.registerBtn.disabled = busy;
-  els.loginBtn.textContent = busy ? t('btn.signin.busy') : t('btn.signin');
+  els.resetBtn.disabled = busy;
+  if (busy) {
+    els.authForm.dataset.busy = which;
+    if (which === 'signin') els.loginBtn.textContent = t('btn.signin.busy');
+    if (which === 'create') els.registerBtn.textContent = t('btn.signin.busy');
+    if (which === 'reset') els.resetBtn.textContent = t('btn.signin.busy');
+  } else {
+    els.authForm.dataset.busy = '';
+    els.loginBtn.textContent = t('btn.signin');
+    els.registerBtn.textContent = t('btn.create');
+    els.resetBtn.textContent = t('btn.forgot');
+  }
 }
 
-const AUTH_ERRORS = {
-  'auth/invalid-email': 'err.invalid.email',
-  'auth/missing-password': 'err.missing.password',
-  'auth/weak-password': 'err.weak.password',
-  'auth/email-already-in-use': 'err.email.in.use',
-  'auth/user-not-found': 'err.user.notfound',
-  'auth/wrong-password': 'err.wrong.password',
-  'auth/invalid-credential': 'err.invalid.credential',
-  'auth/invalid-login-credentials': 'err.invalid.credential',
-  'auth/too-many-requests': 'err.too.many',
-  'auth/network-request-failed': 'err.network',
-  'auth/operation-not-allowed': 'err.not.allowed',
-};
-
-function authErrorMessage(err) {
-  const code = (err && err.code) || '';
-  if (AUTH_ERRORS[code]) return t(AUTH_ERRORS[code]);
-  return t('err.signin.failed', { msg: err && err.message ? err.message : t('err.unknown') });
-}
-
-async function doAuth(isRegister) {
+async function doSignIn() {
   const email = els.emailInput.value.trim();
   const password = els.passwordInput.value;
-
-  showAuthError('');
-  if (!isEmail(email)) {
-    showAuthError(t('err.email.format'));
-    els.emailInput.focus();
-    return;
-  }
-  if (password.length < 6) {
-    showAuthError(t('err.password.length'));
-    els.passwordInput.focus();
-    return;
-  }
-
-  setAuthBusy(true);
+  if (!isEmail(email)) { authError(t('err.email.format')); return; }
+  if (!password) { authError(t('err.missing.password')); return; }
+  authError('');
+  setAuthBusy(true, 'signin');
   try {
-    if (isRegister) {
-      const cred = await createUserWithEmailAndPassword(state.auth, email, password);
-      await updateProfile(cred.user, { displayName: email.split('@')[0] }).catch(() => {});
-    } else {
-      await signInWithEmailAndPassword(state.auth, email, password);
-    }
+    await signInWithEmailAndPassword(auth, email, password);
   } catch (err) {
-    showAuthError(authErrorMessage(err));
+    authError(authMessage(err.code));
   } finally {
     setAuthBusy(false);
   }
 }
 
-/* ---------- connection & presence ---------- */
-
-function setStatus(s) {
-  state.status = s;
-  els.statusDot.dataset.state = s;
-  els.connText.textContent = s === 'online'
-    ? t('status.online')
-    : s === 'connecting'
-      ? t('status.connecting')
-      : t('status.offline');
-}
-
-function watchConnection() {
-  const unsub = onValue(ref(state.db, '.info/connected'), (snap) => {
-    const online = snap.val() === true;
-    setStatus(online ? 'online' : 'offline');
-    if (online) attachPresence();
-  });
-  state.globalUnsubs.push(unsub);
-}
-
-async function attachPresence() {
-  if (!state.db || !state.roomId) return;
-  const room = state.roomId;
-  const p = ref(state.db, `presence/${room}/${state.uid}`);
-  const tp = ref(state.db, `typing/${room}/${state.uid}`);
+async function doRegister() {
+  const email = els.emailInput.value.trim();
+  const password = els.passwordInput.value;
+  if (!isEmail(email)) { authError(t('err.email.format')); return; }
+  if (password.length < 6) { authError(t('err.password.length')); return; }
+  authError('');
+  setAuthBusy(true, 'create');
   try {
-    await onDisconnect(p).remove();
-    await onDisconnect(tp).remove();
-    await set(p, { name: state.name, at: Date.now() });
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    const fallback = email.split('@')[0].slice(0, 16) || randomName();
+    await updateProfile(cred.user, { displayName: fallback });
+    try { localStorage.setItem('fastchat.name', fallback); } catch (e) { /* ignore */ }
   } catch (err) {
-    console.warn('[presence]', err);
+    authError(authMessage(err.code));
+  } finally {
+    setAuthBusy(false);
   }
 }
 
-/* ---------- rooms ---------- */
-
-function watchRooms() {
-  return new Promise((resolve) => {
-    let first = true;
-    const unsub = onValue(ref(state.db, 'roomList'), (snap) => {
-      state.rooms = snap.val() || {};
-      if (!state.rooms.lobby) createRoom('lobby', 'Lobby').catch(() => {});
-      renderRooms();
-      if (first) { first = false; resolve(); }
-    }, () => { if (first) { first = false; resolve(); } });
-    state.globalUnsubs.push(unsub);
-  });
-}
-
-function displayName(id, stored) {
-  if (id === 'lobby') return t('room.lobby');
-  return stored || id;
-}
-
-function roomLabel(id) {
-  return displayName(id, '');
-}
-
-async function createRoom(id, name) {
-  const payload = { name, createdBy: state.uid, createdAt: serverTimestamp() };
-  await update(ref(state.db, `roomList/${id}`), payload);
-  await update(ref(state.db, `rooms/${id}/info`), payload);
-}
-
-function joinRoom(id) {
-  if (!id || !state.db) return;
-  leaveRoom();
-
-  state.roomId = id;
-  state.lastMsgId = '';
-  state.loadedOnce = false;
-  state.knownIds = new Set();
-  localStorage.setItem(ROOM_KEY, id);
-  if (decodeURIComponent(location.hash.slice(1)) !== id) {
-    history.replaceState(null, '', '#' + encodeURIComponent(id));
+async function doReset() {
+  const email = els.emailInput.value.trim();
+  if (!isEmail(email)) { authError(t('err.reset.first')); return; }
+  authError('');
+  setAuthBusy(true, 'reset');
+  try {
+    await sendPasswordResetEmail(auth, email);
+    authError(t('reset.sent', { email }));
+  } catch (err) {
+    authError(authMessage(err.code));
+  } finally {
+    setAuthBusy(false);
   }
-
-  if (!state.rooms[id]) createRoom(id, id === 'lobby' ? 'Lobby' : id).catch(() => {});
-
-  els.messages.replaceChildren();
-  els.roomMeta.textContent = t('status.connecting');
-  els.typing.textContent = '';
-  renderTitle();
-
-  const q = query(ref(state.db, `rooms/${id}/messages`), limitToLast(HISTORY));
-  state.unsubs.push(onValue(q, (snap) => {
-    const list = [];
-    const fresh = [];
-    snap.forEach((child) => {
-      const m = { id: child.key, ...child.val() };
-      list.push(m);
-      if (!state.knownIds.has(m.id)) {
-        state.knownIds.add(m.id);
-        fresh.push(m);
-      }
-    });
-    list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    state.messages = list;
-    state.seen[id] = Date.now();
-    renderMessages();
-    renderRooms();
-
-    if (state.loadedOnce) {
-      fresh.forEach((m) => {
-        if (m.uid === state.uid) return;
-        const who = m.name || t('msg.someone');
-        const preview = m.img ? t('preview.image') : (m.text || '');
-        showToast(who, preview);
-        pushNotification(who, preview);
-      });
-    }
-    state.loadedOnce = true;
-  }, (err) => {
-    console.error(err);
-    els.messages.replaceChildren();
-    const tip = document.createElement('div');
-    tip.className = 'empty';
-    tip.textContent = t('err.load.messages');
-    els.messages.appendChild(tip);
-  }));
-
-  state.unsubs.push(onValue(ref(state.db, `presence/${id}`), (snap) => {
-    state.presence = snap.val() || {};
-    renderPresence();
-  }));
-
-  state.unsubs.push(onValue(ref(state.db, `typing/${id}`), (snap) => {
-    state.typing = snap.val() || {};
-    renderTyping();
-  }));
-
-  attachPresence();
-  closeSidebar();
-  renderRooms();
-  els.input.focus();
 }
 
-function leaveRoom() {
-  state.unsubs.forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
-  state.unsubs = [];
+/* ------------------------------------------------------------------ */
+/* user profile                                                        */
+/* ------------------------------------------------------------------ */
 
-  if (state.db && state.roomId && state.uid) {
-    const room = state.roomId;
-    remove(ref(state.db, `presence/${room}/${state.uid}`)).catch(() => {});
-    remove(ref(state.db, `typing/${room}/${state.uid}`)).catch(() => {});
-  }
-  clearTimeout(state.typingTimer);
-  state.presence = {};
-  state.typing = {};
-  state.messages = [];
+function myName() {
+  let saved = '';
+  try { saved = localStorage.getItem('fastchat.name') || ''; } catch (e) { /* ignore */ }
+  const fromAuth = state.user && state.user.displayName ? state.user.displayName : '';
+  return (saved || fromAuth || randomName()).slice(0, 16);
 }
-
-/* ---------- render ---------- */
 
 function renderMe() {
-  els.myName.textContent = state.name;
-  els.myAvatar.textContent = initial(state.name);
-  els.myAvatar.style.setProperty('--h', hueOf(state.name));
-  renderTitle();
+  const name = myName();
+  els.myName.textContent = name;
+  els.myAvatar.textContent = initial(name);
+  els.myAvatar.style.background = avatarColor(name);
 }
 
-function renderTitle() {
-  const name = state.roomId ? displayName(state.roomId, state.rooms[state.roomId]?.name) : '';
-  els.roomTitle.textContent = name || t('title.chat');
-  document.title = name ? `${name} · Fast Chat` : `Fast Chat · ${t('title.chat')}`;
+async function saveName(name) {
+  const clean = String(name || '').trim().slice(0, 16);
+  if (!clean) return;
+  try { localStorage.setItem('fastchat.name', clean); } catch (e) { /* ignore */ }
+  if (state.user) {
+    try { await updateProfile(state.user, { displayName: clean }); } catch (e) { /* ignore */ }
+  }
+  renderMe();
+  if (state.roomId) {
+    touchPresence(state.roomId);
+    const p = ref(db, `presence/${state.roomId}/${state.user.uid}`);
+    update(p, { name: clean, at: serverTimestamp() }).catch(() => {});
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* presence & rooms                                                    */
+/* ------------------------------------------------------------------ */
+
+function touchPresence(roomId) {
+  if (!state.user || !roomId) return;
+  const p = ref(db, `presence/${roomId}/${state.user.uid}`);
+  set(p, { name: myName(), at: serverTimestamp() }).catch(() => {});
+  onDisconnect(p).remove().catch(() => {});
+}
+
+function ensureRoom(roomId) {
+  const name = roomId;
+  const info = ref(db, `rooms/${roomId}/info`);
+  get(info).then((snap) => {
+    if (!snap.exists()) {
+      set(info, {
+        name,
+        createdBy: myName(),
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+      set(ref(db, `roomList/${roomId}`), {
+        name,
+        createdBy: myName(),
+        lastAt: Date.now(),
+      }).catch(() => {});
+    }
+  }).catch(() => {});
 }
 
 function renderRooms() {
-  const list = Object.entries(state.rooms)
-    .map(([id, r]) => ({ id, ...r }))
-    .sort((a, b) => {
-      if (a.id === 'lobby') return -1;
-      if (b.id === 'lobby') return 1;
-      return (b.lastAt || 0) - (a.lastAt || 0) || String(a.name || '').localeCompare(String(b.name || ''), locale());
-    });
-
-  if (state.roomId && !list.some((r) => r.id === state.roomId)) {
-    list.unshift({ id: state.roomId, name: '' });
-  }
-
-  const frag = document.createDocumentFragment();
-  list.forEach((r) => {
-    const a = document.createElement('a');
-    a.className = 'room' + (r.id === state.roomId ? ' active' : '');
-    a.href = '#' + encodeURIComponent(r.id);
-    a.dataset.room = r.id;
-
-    const name = document.createElement('strong');
-    name.textContent = displayName(r.id, r.name);
-
-    const time = document.createElement('span');
-    time.className = 'room-time';
-    time.textContent = r.lastAt ? fmtTime(r.lastAt) : '';
-
-    const prev = document.createElement('span');
-    prev.className = 'room-prev';
-    prev.textContent = r.last
-      ? `${r.lastBy ? r.lastBy + (getLang() === 'zh' ? '：' : ': ') : ''}${r.last}`
-      : t('room.none');
-
-    a.append(name, time, prev);
-    if (r.id !== state.roomId && r.lastAt && r.lastAt > (state.seen[r.id] || 0)) {
-      a.classList.add('unread');
-    }
-    frag.appendChild(a);
+  const ids = Object.keys(state.rooms).sort((a, b) => {
+    const A = state.rooms[a] || {};
+    const B = state.rooms[b] || {};
+    const av = A.lastAt || 0;
+    const bv = B.lastAt || 0;
+    if (bv !== av) return bv - av;
+    return String(A.name || a).localeCompare(String(B.name || b));
   });
 
-  els.roomList.replaceChildren(frag);
-  renderTitle();
-}
-
-function imageNode(m) {
-  const img = document.createElement('img');
-  img.className = 'msg-img';
-  img.alt = t('alt.image');
-  img.decoding = 'async';
-
-  const cached = state.imgCache.get(m.id);
-  if (cached) {
-    img.src = cached;
-  } else {
-    img.classList.add('pending');
-    get(ref(state.db, `images/${m.id}`)).then((snap) => {
-      const url = snap.val();
-      if (typeof url === 'string' && url) {
-        state.imgCache.set(m.id, url);
-        img.src = url;
-        img.classList.remove('pending');
-      }
-    }).catch(() => {});
-  }
-
-  img.addEventListener('click', () => openLightbox(img.src));
-  return img;
-}
-
-function messageEl(m, mine, grouped) {
-  const row = document.createElement('div');
-  row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? ' grouped' : '');
-
-  const av = document.createElement('span');
-  av.className = 'avatar' + (grouped ? ' ghost' : '');
-  av.style.setProperty('--h', hueOf(m.name || m.uid));
-  av.textContent = initial(m.name || '?');
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-
-  if (!grouped) {
-    const meta = document.createElement('div');
-    meta.className = 'msg-meta';
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = mine ? t('msg.you') : (m.name || t('msg.someone'));
-    const time = document.createElement('time');
-    time.textContent = fmtTime(m.ts);
-    meta.append(who, time);
-    body.appendChild(meta);
-  }
-
-  const bubble = document.createElement('div');
-  bubble.className = 'bubble' + (m.img ? ' bubble-img' : '');
-  if (m.img) bubble.appendChild(imageNode(m));
-  else bubble.textContent = m.text || '';
-  body.appendChild(bubble);
-
-  row.append(av, body);
-  return row;
-}
-
-function renderMessages() {
-  const box = els.messages;
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  const last = state.messages[state.messages.length - 1];
-  const isNew = Boolean(last && last.id !== state.lastMsgId);
-
-  const frag = document.createDocumentFragment();
-
-  if (!state.messages.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty';
-    const tt = document.createElement('strong');
-    tt.textContent = t('empty.title');
-    const s = document.createElement('span');
-    s.textContent = t('empty.sub');
-    empty.append(tt, s);
-    frag.appendChild(empty);
-  }
-
-  let lastDay = '';
-  let lastUid = '';
-  let lastTs = 0;
-
-  state.messages.forEach((m) => {
-    const ts = m.ts || Date.now();
-    if (dayKey(ts) !== lastDay) {
-      const day = document.createElement('div');
-      day.className = 'day';
-      day.textContent = dayLabel(ts);
-      frag.appendChild(day);
-      lastDay = dayKey(ts);
-      lastUid = '';
-    }
-    const grouped = m.uid === lastUid && ts - lastTs < 5 * 60 * 1000;
-    frag.appendChild(messageEl(m, m.uid === state.uid, grouped));
-    lastUid = m.uid;
-    lastTs = ts;
+  els.roomList.innerHTML = '';
+  ids.forEach((id) => {
+    const room = state.rooms[id] || {};
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'room-item' + (id === state.roomId ? ' active' : '');
+    btn.dataset.room = id;
+    const count = Object.keys(state.presence[id] || {}).length;
+    btn.innerHTML = `
+      <span class="room-name">${escapeHtml(room.name || id)}</span>
+      <span class="room-dot" ${count ? '' : 'hidden'}></span>`;
+    btn.addEventListener('click', () => joinRoom(id));
+    els.roomList.appendChild(btn);
   });
-
-  box.replaceChildren(frag);
-  if (nearBottom || (isNew && last.uid === state.uid)) {
-    box.scrollTop = box.scrollHeight;
-  }
-  state.lastMsgId = last ? last.id : '';
 }
 
 function renderPresence() {
-  const n = Object.keys(state.presence || {}).length;
-  els.roomMeta.textContent = n ? t('presence.online', { n }) : t('presence.alone');
+  if (!state.roomId) return;
+  const row = state.presence[state.roomId] || {};
+  const n = Object.keys(row).length;
+  const online = n <= 1 ? t('presence.alone') : t('presence.online', { n });
+  const room = state.rooms[state.roomId] || {};
+  els.roomMeta.textContent = `${room.name || state.roomId} · ${online}`;
+  const title = room.name || state.roomId;
+  els.roomTitle.textContent = title;
+  document.title = `${title} · Fast Chat`;
 }
 
 function renderTyping() {
+  const row = state.typing[state.roomId] || {};
   const now = Date.now();
-  const names = Object.entries(state.typing)
-    .filter(([uid, v]) => uid !== state.uid && v && now - (v.at || 0) < 6000)
-    .map(([, v]) => v.name || t('msg.someone'));
-
+  const names = Object.values(row)
+    .filter((v) => v && now - (v.at || 0) < 6000 && v.uid !== state.user.uid)
+    .map((v) => v.name || t('msg.someone'));
   if (!names.length) {
     els.typing.textContent = '';
     return;
   }
-  const uniq = [...new Set(names)];
-  els.typing.textContent = uniq.length === 1
-    ? t('typing.one', { name: uniq[0] })
-    : t('typing.many', { a: uniq[0], b: uniq[1] });
+  els.typing.textContent = names.length === 1
+    ? t('typing.one', { name: names[0] })
+    : t('typing.many', { a: names[0], b: names[1] });
 }
 
-/* ---------- toasts & notifications ---------- */
+/* ------------------------------------------------------------------ */
+/* messages                                                            */
+/* ------------------------------------------------------------------ */
 
-function showToast(name, text) {
-  const box = document.createElement('div');
-  box.className = 'toast-msg';
-  const strong = document.createElement('strong');
-  strong.textContent = name;
-  const span = document.createElement('span');
-  span.textContent = text;
-  box.append(strong, span);
-  els.toasts.appendChild(box);
-  setTimeout(() => box.classList.add('out'), 2600);
-  setTimeout(() => box.remove(), 3200);
+function bubbleHtml(msg) {
+  const mine = msg.uid === (state.user && state.user.uid);
+  const name = msg.name || t('msg.someone');
+  const img = imageSrc(msg.img) || safeUrl(msg.img);
+  const text = escapeHtml(msg.text || '');
+  return `
+    <div class="bubble ${mine ? 'mine' : ''}" data-id="${msg.id}">
+      ${mine ? '' : `<div class="bubble-name">${escapeHtml(name)}</div>`}
+      ${img ? `<img class="bubble-img" src="${img}" alt="${t('alt.image')}" loading="lazy" data-full="${img}" />` : ''}
+      ${text ? `<div class="bubble-text">${text}</div>` : ''}
+      <div class="bubble-time">${fmtTime(msg.ts)}</div>
+    </div>`;
+}
+
+function renderMessages() {
+  const rows = Object.values(state.messages).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  els.messages.innerHTML = '';
+
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.innerHTML = `<strong>${t('empty.title')}</strong><span>${t('empty.sub')}</span>`;
+    els.messages.appendChild(empty);
+    return;
+  }
+
+  let lastDay = '';
+  rows.forEach((m) => {
+    const dk = dayKey(m.ts || Date.now());
+    if (dk !== lastDay) {
+      lastDay = dk;
+      const div = document.createElement('div');
+      div.className = 'day-sep';
+      div.textContent = fmtDay(m.ts || Date.now());
+      els.messages.appendChild(div);
+    }
+    const wrap = document.createElement('div');
+    wrap.innerHTML = bubbleHtml(m);
+    els.messages.appendChild(wrap.firstElementChild);
+  });
+  scrollToBottom(false);
+}
+
+function scrollToBottom(smooth) {
+  els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+}
+
+function nearBottom() {
+  const el = els.messages;
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+}
+
+function onNewMessage(msg) {
+  const shouldStick = nearBottom() || msg.uid === (state.user && state.user.uid);
+  const rows = Object.values(state.messages).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  els.messages.innerHTML = '';
+  if (!rows.length) return renderMessages();
+  let lastDay = '';
+  rows.forEach((m) => {
+    const dk = dayKey(m.ts || Date.now());
+    if (dk !== lastDay) {
+      lastDay = dk;
+      const div = document.createElement('div');
+      div.className = 'day-sep';
+      div.textContent = fmtDay(m.ts || Date.now());
+      els.messages.appendChild(div);
+    }
+    const wrap = document.createElement('div');
+    wrap.innerHTML = bubbleHtml(m);
+    els.messages.appendChild(wrap.firstElementChild);
+  });
+  if (shouldStick) scrollToBottom(true);
+}
+
+/* ------------------------------------------------------------------ */
+/* room switching                                                      */
+/* ------------------------------------------------------------------ */
+
+function stopMessages() {
+  if (state.unsubMessages) { state.unsubMessages(); state.unsubMessages = null; }
+  if (state.unsubTyping) { state.unsubTyping(); state.unsubTyping = null; }
+  if (state.unsubPresence) { state.unsubPresence(); state.unsubPresence = null; }
+}
+
+function joinRoom(roomId) {
+  if (!roomId) return;
+  if (state.roomId && state.user) {
+    const old = ref(db, `presence/${state.roomId}/${state.user.uid}`);
+    remove(old).catch(() => {});
+    remove(ref(db, `typing/${state.roomId}/${state.user.uid}`)).catch(() => {});
+  }
+
+  state.roomId = roomId;
+  state.messages = {};
+  state.typing = {};
+  try { localStorage.setItem('fastchat.room', roomId); } catch (e) { /* ignore */ }
+  if (location.hash.slice(1) !== roomId) history.replaceState(null, '', '#' + roomId);
+
+  ensureRoom(roomId);
+  renderRooms();
+  renderPresence();
+  stopMessages();
+
+  const msgsQ = query(ref(db, `rooms/${roomId}/messages`), limitToLast(BUBBLE_LIMIT));
+  state.unsubMessages = onChildAdded(msgsQ, (snap) => {
+    const val = snap.val() || {};
+    const msg = {
+      id: snap.key,
+      uid: val.uid,
+      name: val.name,
+      text: val.text || '',
+      img: val.img || '',
+      ts: val.ts || Date.now(),
+    };
+    const isNew = !state.messages[msg.id];
+    state.messages[msg.id] = msg;
+    if (isNew) {
+      onNewMessage(msg);
+      if (msg.uid !== (state.user && state.user.uid)) {
+        if (!nearBottom()) floatToast(msg.img ? t('preview.image') : msg.text, msg.name);
+        notifySystem(msg);
+      }
+    }
+  }, (err) => {
+    toast(t('err.load.messages'));
+  });
+
+  state.unsubTyping = onValue(ref(db, `typing/${roomId}`), (snap) => {
+    state.typing[roomId] = snap.val() || {};
+    renderTyping();
+  });
+
+  state.unsubPresence = onValue(ref(db, `presence/${roomId}`), (snap) => {
+    state.presence[roomId] = snap.val() || {};
+    renderRooms();
+    renderPresence();
+  });
+
+  touchPresence(roomId);
+  els.scrim.classList.remove('show');
+  els.sidebar.classList.remove('open');
+  setTimeout(() => els.input.focus(), 80);
+}
+
+/* ------------------------------------------------------------------ */
+/* notifications                                                       */
+/* ------------------------------------------------------------------ */
+
+function notifyEnabled() {
+  try { return localStorage.getItem('fastchat.notify') === 'on'; } catch (e) { return false; }
 }
 
 function refreshNotifyBtn() {
-  if (!('Notification' in window)) {
-    els.notifyBtn.disabled = true;
-    els.notifyBtn.title = t('hint.notify.unsupported');
-    return;
-  }
-  const on = state.notify && Notification.permission === 'granted';
+  if (!els.notifyBtn) return;
+  const on = notifyEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   els.notifyBtn.classList.toggle('on', on);
   els.notifyBtn.title = on ? t('hint.notify.on') : t('hint.notify.off');
+  els.notifyBtn.dataset.i18nTitle = on ? 'hint.notify.on' : 'hint.notify.off';
 }
 
-function pushNotification(name, text) {
-  if (!state.notify || !('Notification' in window)) return;
-  if (Notification.permission !== 'granted') return;
-  if (document.visibilityState === 'visible' && document.hasFocus()) return;
+function notifySystem(msg) {
+  if (!notifyEnabled()) return;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if (document.visibilityState === 'visible' && !document.hidden) return;
   try {
-    const n = new Notification(name, { body: text, tag: 'fastchat' });
+    const n = new Notification(msg.name || t('msg.someone'), {
+      body: msg.img ? t('preview.image') : (msg.text || ''),
+      tag: 'fastchat-' + (state.roomId || ''),
+    });
     n.onclick = () => { window.focus(); n.close(); };
-    setTimeout(() => n.close(), 8000);
-  } catch (e) { /* notifications must never break chat */ }
+  } catch (e) { /* ignore */ }
 }
 
-/* ---------- lightbox ---------- */
+/* ------------------------------------------------------------------ */
+/* images                                                              */
+/* ------------------------------------------------------------------ */
 
-function openLightbox(src) {
-  if (!src) return;
-  els.lightboxImg.src = src;
-  els.lightbox.hidden = false;
-}
-
-function closeLightbox() {
-  els.lightbox.hidden = true;
-  els.lightboxImg.removeAttribute('src');
-}
-
-/* ---------- images ---------- */
-
-function compressImage(file, maxSize, quality) {
+function compressImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('read'));
-    reader.onload = (e) => {
+    reader.onerror = () => reject(new Error('read failed'));
+    reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('decode'));
+      img.onerror = () => reject(new Error('decode failed'));
       img.onload = () => {
-        let { width, height } = img;
-        const scale = Math.min(1, maxSize / Math.max(width, height));
-        width = Math.max(1, Math.round(width * scale));
-        height = Math.max(1, Math.round(height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('compress'))),
-          'image/jpeg',
-          quality,
-        );
+        const draw = (maxSide, quality) => {
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+
+        let out = draw(1080, 0.78);
+        if (out.length > 620000) out = draw(700, 0.6);
+        if (out.length > MAX_IMAGE_CHARS) {
+          reject(new Error('too large'));
+          return;
+        }
+        resolve(out);
       };
-      img.src = e.target.result;
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   });
 }
 
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('convert'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 async function sendImage(file) {
-  if (!file || !state.db || !state.roomId) return;
-  els.imageBtn.disabled = true;
-  els.sendBtn.disabled = true;
-  toast(t('toast.processing'));
-
+  if (!file || state.sending) return;
+  if (!/^image\//.test(file.type)) return;
+  state.sending = true;
+  toast(t('toast.processing'), 6000);
   try {
-    let blob = await compressImage(file, 1080, 0.78);
-    if (blob.size > MAX_IMAGE_BYTES) blob = await compressImage(file, 700, 0.6);
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error(t('toast.too.large'));
-
-    const dataUrl = await blobToDataUrl(blob);
-    const msgRef = push(ref(state.db, `rooms/${state.roomId}/messages`));
-    const id = msgRef.key;
-
-    // image first, then the message, so a bubble never shows up empty
-    await set(ref(state.db, `images/${id}`), dataUrl);
-    await set(msgRef, {
-      uid: state.uid,
-      name: state.name,
-      img: true,
-      text: '',
-      ts: serverTimestamp(),
-    });
-    update(ref(state.db, `roomList/${state.roomId}`), {
-      last: t('preview.image'),
-      lastBy: state.name,
-      lastAt: serverTimestamp(),
-    }).catch(() => {});
+    const dataUrl = await compressImage(file);
+    await pushMessage({ text: '', img: dataUrl });
   } catch (err) {
-    toast(t('toast.image.failed', { msg: err?.message || t('toast.try.again') }));
+    toast(err && err.message === 'too large' ? t('toast.too.large') : t('toast.image.failed', { msg: (err && err.message) || t('toast.try.again') }));
   } finally {
-    els.imageBtn.disabled = false;
-    els.sendBtn.disabled = false;
+    state.sending = false;
     els.imageInput.value = '';
   }
 }
 
-/* ---------- sending ---------- */
+/* ------------------------------------------------------------------ */
+/* sending                                                             */
+/* ------------------------------------------------------------------ */
 
-function autosize() {
-  const ta = els.input;
-  ta.style.height = 'auto';
-  ta.style.height = Math.min(ta.scrollHeight, 140) + 'px';
+async function pushMessage(payload) {
+  if (!state.roomId || !state.user) return;
+  const roomId = state.roomId;
+  const msg = {
+    uid: state.user.uid,
+    name: myName(),
+    text: (payload.text || '').slice(0, MAX_CHARS),
+    img: payload.img || '',
+    ts: Date.now(),
+  };
+  const listRef = ref(db, `rooms/${roomId}/messages`);
+  const newRef = push(listRef);
+  try {
+    await set(newRef, msg);
+    update(ref(db, `roomList/${roomId}`), {
+      name: (state.rooms[roomId] && state.rooms[roomId].name) || roomId,
+      last: msg.img ? t('preview.image') : msg.text.slice(0, 40),
+      lastBy: msg.name,
+      lastAt: Date.now(),
+    }).catch(() => {});
+  } catch (err) {
+    toast(t('toast.send.failed', { msg: (err && err.message) || t('toast.check.rules') }));
+  }
 }
 
-function markTyping() {
-  if (!state.db || !state.roomId) return;
-  const tp = ref(state.db, `typing/${state.roomId}/${state.uid}`);
-  set(tp, { name: state.name, at: Date.now() }).catch(() => {});
+async function sendText() {
+  const text = els.input.value.replace(/\s+$/, '');
+  if (!text) return;
+  if (text.length > MAX_CHARS) { toast(t('toast.max', { n: MAX_CHARS })); return; }
+  els.input.value = '';
+  autoGrow();
+  await pushMessage({ text });
+  clearTyping();
+}
+
+/* ------------------------------------------------------------------ */
+/* typing indicator                                                    */
+/* ------------------------------------------------------------------ */
+
+function autoGrow() {
+  els.input.style.height = 'auto';
+  els.input.style.height = Math.min(140, els.input.scrollHeight) + 'px';
+}
+
+function pingTyping() {
+  if (!state.roomId || !state.user) return;
+  const now = Date.now();
+  if (now - state.lastTypingSent < 1800) return;
+  state.lastTypingSent = now;
+  const p = ref(db, `typing/${state.roomId}/${state.user.uid}`);
+  set(p, { name: myName(), at: now, uid: state.user.uid }).catch(() => {});
+  onDisconnect(p).remove().catch(() => {});
   clearTimeout(state.typingTimer);
-  state.typingTimer = setTimeout(() => { remove(tp).catch(() => {}); }, 2600);
+  state.typingTimer = setTimeout(clearTyping, 5000);
 }
 
 function clearTyping() {
-  clearTimeout(state.typingTimer);
-  if (!state.db || !state.roomId) return;
-  remove(ref(state.db, `typing/${state.roomId}/${state.uid}`)).catch(() => {});
+  state.lastTypingSent = 0;
+  if (!state.roomId || !state.user) return;
+  remove(ref(db, `typing/${state.roomId}/${state.user.uid}`)).catch(() => {});
 }
 
-async function sendMessage() {
-  const text = els.input.value.trim();
-  if (!text || !state.db || !state.roomId) return;
-  if (text.length > MAX_LEN) {
-    toast(t('toast.max', { n: MAX_LEN }));
-    return;
-  }
-
-  els.input.value = '';
-  autosize();
-  clearTyping();
-  els.sendBtn.disabled = true;
-
-  try {
-    await set(push(ref(state.db, `rooms/${state.roomId}/messages`)), {
-      uid: state.uid,
-      name: state.name,
-      text,
-      ts: serverTimestamp(),
-    });
-    update(ref(state.db, `roomList/${state.roomId}`), {
-      last: text.replace(/\s+/g, ' ').slice(0, 50),
-      lastBy: state.name,
-      lastAt: serverTimestamp(),
-    }).catch(() => {});
-  } catch (err) {
-    els.input.value = text;
-    autosize();
-    toast(t('toast.send.failed', { msg: err?.message || t('toast.check.rules') }));
-  } finally {
-    els.sendBtn.disabled = false;
-    els.input.focus();
-  }
-}
-
-/* ---------- nickname & modals ---------- */
-
-function applyName(name, persist = true) {
-  state.name = name;
-  if (persist) {
-    localStorage.setItem(NAME_KEY, name);
-    if (state.user) updateProfile(state.user, { displayName: name }).catch(() => {});
-  }
-  renderMe();
-}
-
-function openModal(id) {
-  els[id].hidden = false;
-}
-
-function closeModal(id) {
-  els[id].hidden = true;
-}
-
-function openSidebar() { els.app.classList.add('open'); }
-function closeSidebar() { els.app.classList.remove('open'); }
-
-/* ---------- events ---------- */
+/* ------------------------------------------------------------------ */
+/* ui wiring                                                           */
+/* ------------------------------------------------------------------ */
 
 function bindUI() {
   els.authForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    doAuth(false);
+    doSignIn();
   });
+  els.registerBtn.addEventListener('click', doRegister);
+  els.resetBtn.addEventListener('click', doReset);
 
-  els.registerBtn.addEventListener('click', () => doAuth(true));
-
-  els.authLang.addEventListener('click', onToggleLang);
-  els.langBtn.addEventListener('click', onToggleLang);
-
-  els.resetBtn.addEventListener('click', async () => {
-    const email = els.emailInput.value.trim();
-    if (!isEmail(email)) {
-      showAuthError(t('err.reset.first'));
-      els.emailInput.focus();
-      return;
-    }
-    try {
-      await sendPasswordResetEmail(state.auth, email);
-      showAuthError(t('reset.sent', { email }));
-    } catch (err) {
-      showAuthError(authErrorMessage(err));
-    }
-  });
-
-  els.logoutBtn.addEventListener('click', () => {
-    signOut(state.auth).catch(() => {});
-  });
-
-  els.nameForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const v = els.nameInput.value.trim().slice(0, 16);
-    if (!v) { els.nameInput.focus(); return; }
-    applyName(v);
-    closeModal('nameModal');
-    if (state.roomId) attachPresence();
-  });
-
-  els.randomName.addEventListener('click', () => {
-    const a = getLang() === 'zh'
-      ? ['路过的猫', '深夜写码人', '一颗土豆', '海边的风', '摸鱼专员', '蓝色闪电', '橘子汽水', '不困星人']
-      : ['Night Owl', 'Pixel Cat', 'Little Potato', 'Sea Breeze', 'Coffee First', 'Blue Flash', 'Lemon Soda', 'Insomniac'];
-    els.nameInput.value = a[Math.floor(Math.random() * a.length)] + ' ' + Math.floor(Math.random() * 90 + 10);
-    els.nameInput.focus();
-  });
-
-  els.editName.addEventListener('click', () => {
-    els.nameInput.value = state.name;
-    openModal('nameModal');
-    els.nameInput.focus();
-    els.nameInput.select();
-  });
-
-  els.newRoom.addEventListener('click', () => {
-    els.roomInput.value = '';
-    openModal('roomModal');
-    els.roomInput.focus();
-  });
-
-  els.roomForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = els.roomInput.value.trim().slice(0, 20);
-    if (!name) { els.roomInput.focus(); return; }
-    const id = slugify(name);
-    closeModal('roomModal');
-    if (!state.rooms[id]) createRoom(id, name).catch((err) => toast(t('toast.create.failed', { msg: err.message })));
-    joinRoom(id);
-  });
+  els.settingsBtn.addEventListener('click', () => openModal('settingsModal'));
+  els.authSettings.addEventListener('click', () => openModal('settingsModal'));
+  els.setLangEn.addEventListener('click', () => onSetLang('en'));
+  els.setLangZh.addEventListener('click', () => onSetLang('zh'));
 
   document.querySelectorAll('[data-close]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.dataset.close));
   });
 
-  els.roomList.addEventListener('click', (e) => {
-    const a = e.target.closest('.room');
-    if (!a) return;
+  document.querySelectorAll('.modal').forEach((m) => {
+    m.addEventListener('click', (e) => { if (e.target === m) m.hidden = true; });
+  });
+
+  els.editName.addEventListener('click', () => {
+    els.nameInput.value = myName();
+    openModal('nameModal');
+  });
+
+  els.nameForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    joinRoom(a.dataset.room);
+    await saveName(els.nameInput.value);
+    closeModal('nameModal');
   });
 
-  els.openSidebar.addEventListener('click', openSidebar);
-  els.scrim.addEventListener('click', closeSidebar);
+  els.randomName.addEventListener('click', () => {
+    els.nameInput.value = randomName();
+  });
 
-  els.shareBtn.addEventListener('click', async () => {
-    const url = location.href;
+  els.logoutBtn.addEventListener('click', () => {
+    if (state.roomId && state.user) {
+      remove(ref(db, `presence/${state.roomId}/${state.user.uid}`)).catch(() => {});
+    }
+    signOut(auth).catch(() => {});
+  });
+
+  els.newRoom.addEventListener('click', () => {
+    els.roomInput.value = '';
+    openModal('roomModal');
+    setTimeout(() => els.roomInput.focus(), 60);
+  });
+
+  els.roomForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = els.roomInput.value.trim().replace(/[#./$\[\]]/g, '').slice(0, 20);
+    if (!raw) return;
+    const id = raw.toLowerCase().replace(/\s+/g, '-');
     try {
-      await navigator.clipboard.writeText(url);
-      toast(t('toast.copied'));
+      await set(ref(db, `roomList/${id}`), {
+        name: raw,
+        createdBy: myName(),
+        lastAt: Date.now(),
+      });
+      closeModal('roomModal');
+      joinRoom(id);
     } catch (err) {
-      toast(url);
-    }
-  });
-
-  els.notifyBtn.addEventListener('click', async () => {
-    if (!('Notification' in window)) {
-      toast(t('toast.notify.unsupported'));
-      return;
-    }
-    if (state.notify && Notification.permission === 'granted') {
-      state.notify = false;
-      localStorage.setItem(NOTIFY_KEY, 'off');
-      refreshNotifyBtn();
-      toast(t('toast.notify.off'));
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    state.notify = perm === 'granted';
-    localStorage.setItem(NOTIFY_KEY, state.notify ? 'on' : 'off');
-    refreshNotifyBtn();
-    toast(state.notify ? t('toast.notify.on') : t('toast.notify.denied'));
-  });
-
-  els.imageBtn.addEventListener('click', () => els.imageInput.click());
-  els.imageInput.addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) sendImage(file);
-  });
-
-  els.lightbox.addEventListener('click', closeLightbox);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeLightbox();
-  });
-
-  els.input.addEventListener('input', () => {
-    autosize();
-    markTyping();
-  });
-
-  els.input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      sendMessage();
+      toast(t('toast.create.failed', { msg: (err && err.message) || '?' }));
     }
   });
 
   els.composer.addEventListener('submit', (e) => {
     e.preventDefault();
-    sendMessage();
+    sendText();
+  });
+
+  els.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendText();
+    }
+  });
+
+  els.input.addEventListener('input', () => {
+    autoGrow();
+    pingTyping();
+  });
+
+  els.imageBtn.addEventListener('click', () => els.imageInput.click());
+  els.imageInput.addEventListener('change', () => {
+    const file = els.imageInput.files && els.imageInput.files[0];
+    if (file) sendImage(file);
+  });
+
+  els.notifyBtn.addEventListener('click', async () => {
+    if (typeof Notification === 'undefined') {
+      toast(t('toast.notify.unsupported'));
+      return;
+    }
+    if (notifyEnabled() && Notification.permission === 'granted') {
+      try { localStorage.setItem('fastchat.notify', 'off'); } catch (e) { /* ignore */ }
+      refreshNotifyBtn();
+      toast(t('toast.notify.off'));
+      return;
+    }
+    const perm = Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
+    if (perm === 'granted') {
+      try { localStorage.setItem('fastchat.notify', 'on'); } catch (e) { /* ignore */ }
+      toast(t('toast.notify.on'));
+    } else {
+      toast(t('toast.notify.denied'));
+    }
+    refreshNotifyBtn();
+  });
+
+  els.shareBtn.addEventListener('click', async () => {
+    const url = location.origin + location.pathname + '#' + (state.roomId || '');
+    try {
+      await navigator.clipboard.writeText(url);
+      toast(t('toast.copied'));
+    } catch (e) {
+      toast(url, 4000);
+    }
+  });
+
+  els.openSidebar.addEventListener('click', () => {
+    els.sidebar.classList.add('open');
+    els.scrim.classList.add('show');
+  });
+
+  els.scrim.addEventListener('click', () => {
+    els.sidebar.classList.remove('open');
+    els.scrim.classList.remove('show');
+  });
+
+  els.messages.addEventListener('click', (e) => {
+    const img = e.target.closest('.bubble-img');
+    if (!img) return;
+    const full = img.dataset.full;
+    if (!full) return;
+    els.lightboxImg.src = full;
+    els.lightbox.hidden = false;
+  });
+
+  els.lightbox.addEventListener('click', () => {
+    els.lightbox.hidden = true;
+    els.lightboxImg.src = '';
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      els.lightbox.hidden = true;
+      els.lightboxImg.src = '';
+      document.querySelectorAll('.modal').forEach((m) => { m.hidden = true; });
+    }
   });
 
   window.addEventListener('hashchange', () => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (id && id !== state.roomId && state.db) joinRoom(id);
+    const id = location.hash.slice(1);
+    if (id && id !== state.roomId) joinRoom(id);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* auth state                                                          */
+/* ------------------------------------------------------------------ */
+
+function showApp(user) {
+  state.user = user;
+  els.authView.hidden = true;
+  els.app.hidden = false;
+  renderMe();
+
+  if (state.unsubRooms) state.unsubRooms();
+  state.unsubRooms = onValue(ref(db, 'roomList'), (snap) => {
+    state.rooms = snap.val() || {};
+    renderRooms();
+  }, () => {
+    toast(t('err.get.in'));
   });
 
-  window.addEventListener('beforeunload', () => {
-    if (state.db && state.roomId && state.uid) {
-      remove(ref(state.db, `presence/${state.roomId}/${state.uid}`)).catch(() => {});
-    }
+  const wanted = location.hash.slice(1)
+    || (() => { try { return localStorage.getItem('fastchat.room'); } catch (e) { return ''; } })()
+    || 'lobby';
+  joinRoom(wanted);
+
+  const connectedRef = ref(db, '.info/connected');
+  if (state.unsubStatus) state.unsubStatus();
+  state.unsubStatus = onValue(connectedRef, (snap) => {
+    const ok = snap.val() === true;
+    setStatus(ok ? 'online' : 'offline');
+    if (ok && state.roomId) touchPresence(state.roomId);
+  });
+}
+
+function showAuth() {
+  state.user = null;
+  stopMessages();
+  if (state.unsubRooms) { state.unsubRooms(); state.unsubRooms = null; }
+  if (state.unsubStatus) { state.unsubStatus(); state.unsubStatus = null; }
+  state.roomId = null;
+  state.messages = {};
+  els.app.hidden = true;
+  els.authView.hidden = false;
+  document.title = t('title.login');
+  authError('');
+  els.passwordInput.value = '';
+  setAuthBusy(false);
+}
+
+/* ------------------------------------------------------------------ */
+/* start                                                               */
+/* ------------------------------------------------------------------ */
+
+function boot() {
+  cacheEls();
+  initLang();
+  applyI18n();
+  updateLangUI();
+  bindUI();
+
+  if (!configured) {
+    els.setup.hidden = false;
+    return;
+  }
+
+  els.authView.hidden = false;
+  document.title = t('title.login');
+
+  onAuthStateChanged(auth, (user) => {
+    if (user) showApp(user);
+    else showAuth();
   });
 }
 
