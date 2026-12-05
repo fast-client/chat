@@ -24,6 +24,7 @@ const state = {
   seen: {},
   unsubs: [],
   typingTimer: null,
+  lastMsgId: '',
 };
 
 const els = {};
@@ -77,7 +78,7 @@ function slugify(v) {
   const s = String(v || '')
     .trim()
     .toLowerCase()
-    .replace(/[.#$\[\]/]/g, '')
+    .replace(/[.#$\[\]\/]/g, '')
     .replace(/\s+/g, '-')
     .slice(0, 24);
   return s || 'r' + rand(5);
@@ -188,6 +189,10 @@ function watchRooms() {
   });
 }
 
+function roomLabel(id) {
+  return id === 'lobby' ? '大厅' : id;
+}
+
 async function createRoom(id, name) {
   const payload = { name, createdBy: state.uid, createdAt: serverTimestamp() };
   await update(ref(state.db, `roomList/${id}`), payload);
@@ -199,15 +204,16 @@ function joinRoom(id) {
   leaveRoom();
 
   state.roomId = id;
+  state.lastMsgId = '';
   localStorage.setItem(ROOM_KEY, id);
   if (decodeURIComponent(location.hash.slice(1)) !== id) {
     history.replaceState(null, '', '#' + encodeURIComponent(id));
   }
 
-  if (!state.rooms[id]) createRoom(id, id).catch(() => {});
+  if (!state.rooms[id]) createRoom(id, roomLabel(id)).catch(() => {});
 
   els.messages.replaceChildren();
-  els.roomTitle.textContent = state.rooms[id]?.name || id;
+  els.roomTitle.textContent = state.rooms[id]?.name || roomLabel(id);
   els.roomMeta.textContent = '连接中…';
   els.typing.textContent = '';
 
@@ -259,9 +265,13 @@ function renderMe() {
   els.myName.textContent = state.name;
   els.myAvatar.textContent = initial(state.name);
   els.myAvatar.style.setProperty('--h', hueOf(state.name));
-  document.title = state.rooms[state.roomId]?.name
-    ? `${state.rooms[state.roomId].name} · Fast Chat`
-    : 'Fast Chat · 实时聊天';
+  renderTitle();
+}
+
+function renderTitle() {
+  const name = state.rooms[state.roomId]?.name || (state.roomId ? roomLabel(state.roomId) : '');
+  els.roomTitle.textContent = name || '聊天';
+  document.title = name ? `${name} · Fast Chat` : 'Fast Chat · 实时聊天';
 }
 
 function renderRooms() {
@@ -274,7 +284,7 @@ function renderRooms() {
     });
 
   if (state.roomId && !list.some((r) => r.id === state.roomId)) {
-    list.unshift({ id: state.roomId, name: state.roomId });
+    list.unshift({ id: state.roomId, name: roomLabel(state.roomId) });
   }
 
   const frag = document.createDocumentFragment();
@@ -285,7 +295,7 @@ function renderRooms() {
     a.dataset.room = r.id;
 
     const name = document.createElement('strong');
-    name.textContent = r.name || r.id;
+    name.textContent = r.name || roomLabel(r.id);
 
     const time = document.createElement('span');
     time.className = 'room-time';
@@ -305,10 +315,7 @@ function renderRooms() {
   });
 
   els.roomList.replaceChildren(frag);
-  els.roomTitle.textContent = state.rooms[state.roomId]?.name || state.roomId || '聊天';
-  document.title = state.rooms[state.roomId]?.name
-    ? `${state.rooms[state.roomId].name} · Fast Chat`
-    : 'Fast Chat · 实时聊天';
+  renderTitle();
 }
 
 function messageEl(m, mine, grouped) {
@@ -347,6 +354,9 @@ function messageEl(m, mine, grouped) {
 function renderMessages() {
   const box = els.messages;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const last = state.messages[state.messages.length - 1];
+  const isNew = Boolean(last && last.id !== state.lastMsgId);
+
   const frag = document.createDocumentFragment();
 
   if (!state.messages.length) {
@@ -381,9 +391,10 @@ function renderMessages() {
   });
 
   box.replaceChildren(frag);
-  if (nearBottom || state.messages.some((m) => m.uid === state.uid)) {
+  if (nearBottom || (isNew && last.uid === state.uid)) {
     box.scrollTop = box.scrollHeight;
   }
+  state.lastMsgId = last ? last.id : '';
 }
 
 function renderPresence() {
