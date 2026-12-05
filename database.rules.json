@@ -1,0 +1,61 @@
+{
+  "rules": {
+    ".read": true,
+    ".write": false,
+
+    "roomList": {
+      "$room": {
+        ".write": true,
+        "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+        "last": { ".validate": "newData.isString() && newData.val().length <= 80" },
+        "lastBy": { ".validate": "newData.isString() && newData.val().length <= 24" },
+        "$other": { ".validate": true }
+      }
+    },
+
+    "rooms": {
+      "$room": {
+        "info": {
+          ".write": "!data.exists() || newData.child('createdBy').val() === data.child('createdBy').val()",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          "$other": { ".validate": true }
+        },
+        "messages": {
+          "$msg": {
+            ".write": "!data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['uid','name','text'])",
+            "uid": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+            "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000" },
+            "ts": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    },
+
+    "presence": {
+      "$room": {
+        "$uid": {
+          ".write": true,
+          ".validate": "!newData.exists() || newData.hasChildren(['name'])",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+
+    "typing": {
+      "$room": {
+        "$uid": {
+          ".write": true,
+          ".validate": "!newData.exists() || newData.hasChildren(['name'])",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
