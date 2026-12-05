@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
-  getDatabase, ref, set, push, update, remove, onValue, onDisconnect,
+  getDatabase, ref, set, push, update, remove, get, onValue, onDisconnect,
   serverTimestamp, query, limitToLast,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 import { firebaseConfig } from './firebase-config.js';
@@ -8,8 +8,10 @@ import { firebaseConfig } from './firebase-config.js';
 const NAME_KEY = 'fastchat.name';
 const UID_KEY = 'fastchat.uid';
 const ROOM_KEY = 'fastchat.room';
+const NOTIFY_KEY = 'fastchat.notify';
 const MAX_LEN = 1000;
 const HISTORY = 120;
+const MAX_IMAGE_BYTES = 620 * 1024;
 
 const state = {
   db: null,
@@ -22,6 +24,10 @@ const state = {
   presence: {},
   typing: {},
   seen: {},
+  knownIds: new Set(),
+  imgCache: new Map(),
+  loadedOnce: false,
+  notify: localStorage.getItem(NOTIFY_KEY) === 'on',
   unsubs: [],
   typingTimer: null,
   lastMsgId: '',
@@ -96,7 +102,8 @@ function toast(msg) {
 function cacheEls() {
   ['setup', 'app', 'scrim', 'sidebar', 'myAvatar', 'myName', 'editName', 'statusDot',
     'newRoom', 'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
-    'shareBtn', 'messages', 'composer', 'input', 'sendBtn', 'nameModal', 'nameForm',
+    'shareBtn', 'notifyBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn',
+    'imageInput', 'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm',
     'nameInput', 'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast']
     .forEach((id) => { els[id] = $(id); });
 }
@@ -109,6 +116,7 @@ function boot() {
   cacheEls();
   bindUI();
   state.uid = getUid();
+  refreshNotifyBtn();
 
   if (!isConfigured()) {
     els.setup.hidden = false;
@@ -139,7 +147,6 @@ async function start() {
   const fromHash = decodeURIComponent(location.hash.slice(1));
   const room = fromHash || localStorage.getItem(ROOM_KEY) || 'lobby';
 
-  // 先等房间列表到位，避免深链进房时把别人的房间名覆盖掉
   await Promise.race([watchRooms(), new Promise((r) => setTimeout(r, 2500))]);
   joinRoom(room);
 
@@ -211,6 +218,8 @@ function joinRoom(id) {
 
   state.roomId = id;
   state.lastMsgId = '';
+  state.loadedOnce = false;
+  state.knownIds = new Set();
   localStorage.setItem(ROOM_KEY, id);
   if (decodeURIComponent(location.hash.slice(1)) !== id) {
     history.replaceState(null, '', '#' + encodeURIComponent(id));
@@ -226,12 +235,30 @@ function joinRoom(id) {
   const q = query(ref(state.db, `rooms/${id}/messages`), limitToLast(HISTORY));
   state.unsubs.push(onValue(q, (snap) => {
     const list = [];
-    snap.forEach((child) => { list.push({ id: child.key, ...child.val() }); });
+    const fresh = [];
+    snap.forEach((child) => {
+      const m = { id: child.key, ...child.val() };
+      list.push(m);
+      if (!state.knownIds.has(m.id)) {
+        state.knownIds.add(m.id);
+        fresh.push(m);
+      }
+    });
     list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     state.messages = list;
     state.seen[id] = Date.now();
     renderMessages();
     renderRooms();
+
+    if (state.loadedOnce) {
+      fresh.forEach((m) => {
+        if (m.uid === state.uid) return;
+        const preview = m.img ? '[图片]' : (m.text || '');
+        showToast(m.name || '匿名', preview);
+        pushNotification(m.name || '匿名', preview);
+      });
+    }
+    state.loadedOnce = true;
   }));
 
   state.unsubs.push(onValue(ref(state.db, `presence/${id}`), (snap) => {
@@ -324,6 +351,31 @@ function renderRooms() {
   renderTitle();
 }
 
+function imageNode(m) {
+  const img = document.createElement('img');
+  img.className = 'msg-img';
+  img.alt = '图片';
+  img.decoding = 'async';
+
+  const cached = state.imgCache.get(m.id);
+  if (cached) {
+    img.src = cached;
+  } else {
+    img.classList.add('pending');
+    get(ref(state.db, `images/${m.id}`)).then((snap) => {
+      const url = snap.val();
+      if (typeof url === 'string' && url) {
+        state.imgCache.set(m.id, url);
+        img.src = url;
+        img.classList.remove('pending');
+      }
+    }).catch(() => {});
+  }
+
+  img.addEventListener('click', () => openLightbox(img.src));
+  return img;
+}
+
 function messageEl(m, mine, grouped) {
   const row = document.createElement('div');
   row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? ' grouped' : '');
@@ -349,8 +401,9 @@ function messageEl(m, mine, grouped) {
   }
 
   const bubble = document.createElement('div');
-  bubble.className = 'bubble';
-  bubble.textContent = m.text || '';
+  bubble.className = 'bubble' + (m.img ? ' bubble-img' : '');
+  if (m.img) bubble.appendChild(imageNode(m));
+  else bubble.textContent = m.text || '';
   body.appendChild(bubble);
 
   row.append(av, body);
@@ -422,6 +475,134 @@ function renderTyping() {
   els.typing.textContent = uniq.length === 1
     ? `${uniq[0]} 正在输入…`
     : `${uniq.slice(0, 2).join('、')} 正在输入…`;
+}
+
+/* ---------- 顶部弹窗 / 系统通知 ---------- */
+
+function showToast(name, text) {
+  const box = document.createElement('div');
+  box.className = 'toast-msg';
+  const strong = document.createElement('strong');
+  strong.textContent = name;
+  const span = document.createElement('span');
+  span.textContent = text;
+  box.append(strong, span);
+  els.toasts.appendChild(box);
+  setTimeout(() => box.classList.add('out'), 2600);
+  setTimeout(() => box.remove(), 3200);
+}
+
+function refreshNotifyBtn() {
+  if (!('Notification' in window)) {
+    els.notifyBtn.disabled = true;
+    els.notifyBtn.title = '当前浏览器不支持系统通知';
+    return;
+  }
+  const on = state.notify && Notification.permission === 'granted';
+  els.notifyBtn.classList.toggle('on', on);
+  els.notifyBtn.title = on ? '新消息提醒已开启' : '开启新消息提醒';
+}
+
+function pushNotification(name, text) {
+  if (!state.notify || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  if (document.visibilityState === 'visible' && document.hasFocus()) return;
+  try {
+    const n = new Notification(name, { body: text, tag: 'fastchat' });
+    n.onclick = () => { window.focus(); n.close(); };
+    setTimeout(() => n.close(), 8000);
+  } catch (e) { /* 通知失败不影响聊天 */ }
+}
+
+/* ---------- 大图 ---------- */
+
+function openLightbox(src) {
+  if (!src) return;
+  els.lightboxImg.src = src;
+  els.lightbox.hidden = false;
+}
+
+function closeLightbox() {
+  els.lightbox.hidden = true;
+  els.lightboxImg.removeAttribute('src');
+}
+
+/* ---------- 图片 ---------- */
+
+function compressImage(file, maxSize, quality) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('图片解析失败'));
+      img.onload = () => {
+        let { width, height } = img;
+        const scale = Math.min(1, maxSize / Math.max(width, height));
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => (blob ? resolve(blob) : reject(new Error('压缩失败'))),
+          'image/jpeg',
+          quality,
+        );
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('图片转换失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function sendImage(file) {
+  if (!file || !state.db || !state.roomId) return;
+  els.imageBtn.disabled = true;
+  els.sendBtn.disabled = true;
+  toast('图片处理中…');
+
+  try {
+    let blob = await compressImage(file, 1080, 0.78);
+    if (blob.size > MAX_IMAGE_BYTES) blob = await compressImage(file, 700, 0.6);
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error('图片太大，换一张小一点的');
+
+    const dataUrl = await blobToDataUrl(blob);
+    const msgRef = push(ref(state.db, `rooms/${state.roomId}/messages`));
+    const id = msgRef.key;
+
+    // 先写图片，再写消息，避免消息先到、图还没到
+    await set(ref(state.db, `images/${id}`), dataUrl);
+    await set(msgRef, {
+      uid: state.uid,
+      name: state.name,
+      img: true,
+      text: '',
+      ts: serverTimestamp(),
+    });
+    update(ref(state.db, `roomList/${state.roomId}`), {
+      last: '[图片]',
+      lastBy: state.name,
+      lastAt: serverTimestamp(),
+    }).catch(() => {});
+  } catch (err) {
+    toast('图片发送失败：' + (err?.message || '请重试'));
+  } finally {
+    els.imageBtn.disabled = false;
+    els.sendBtn.disabled = false;
+    els.imageInput.value = '';
+  }
 }
 
 /* ---------- 发送 ---------- */
@@ -564,6 +745,36 @@ function bindUI() {
     } catch (err) {
       toast(url);
     }
+  });
+
+  els.notifyBtn.addEventListener('click', async () => {
+    if (!('Notification' in window)) {
+      toast('当前浏览器不支持系统通知，顶部弹窗仍然可用');
+      return;
+    }
+    if (state.notify && Notification.permission === 'granted') {
+      state.notify = false;
+      localStorage.setItem(NOTIFY_KEY, 'off');
+      refreshNotifyBtn();
+      toast('已关闭新消息提醒');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    state.notify = perm === 'granted';
+    localStorage.setItem(NOTIFY_KEY, state.notify ? 'on' : 'off');
+    refreshNotifyBtn();
+    toast(state.notify ? '已开启：来新消息会弹通知' : '未获得授权，页面内弹窗仍然可用');
+  });
+
+  els.imageBtn.addEventListener('click', () => els.imageInput.click());
+  els.imageInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) sendImage(file);
+  });
+
+  els.lightbox.addEventListener('click', closeLightbox);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeLightbox();
   });
 
   els.input.addEventListener('input', () => {

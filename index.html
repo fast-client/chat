@@ -53,7 +53,7 @@
     </div>
     <nav class="rooms" id="roomList"></nav>
 
-    <div class="side-foot"><span id="connText">未连接</span><span class="ver">v1.0</span></div>
+    <div class="side-foot"><span id="connText">未连接</span><span class="ver">v1.1</span></div>
   </aside>
 
   <main class="chat">
@@ -66,6 +66,9 @@
         <p id="roomMeta">连接中…</p>
       </div>
       <div class="typing" id="typing" aria-live="polite"></div>
+      <button type="button" class="icon" id="notifyBtn" title="开启新消息提醒" aria-label="新消息提醒">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a5 5 0 0 0-5 5v3.4L5.5 15h13L17 11.4V8a5 5 0 0 0-5-5Zm0 18a2.5 2.5 0 0 0 2.4-1.8H9.6A2.5 2.5 0 0 0 12 21Z" fill="currentColor"/></svg>
+      </button>
       <button type="button" class="icon" id="shareBtn" title="复制邀请链接" aria-label="复制邀请链接">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 1 0-5.7-5.7L11.5 6M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 1 0 5.7 5.7L12.5 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>
       </button>
@@ -74,12 +77,22 @@
     <div class="messages" id="messages" aria-live="polite"></div>
 
     <form class="composer" id="composer" autocomplete="off">
-      <textarea id="input" rows="1" maxlength="1000" placeholder="说点什么… &#10;Enter 发送，Shift + Enter 换行"></textarea>
+      <button type="button" class="icon attach" id="imageBtn" title="发送图片" aria-label="发送图片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.4" cy="9.4" r="1.6" fill="currentColor"/><path d="m5.4 17.4 4.5-4.6 3 3L16.2 12l4 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <input type="file" id="imageInput" accept="image/*" hidden>
+      <textarea id="input" rows="1" maxlength="1000" placeholder="说点什么…&#10;Enter 发送，Shift + Enter 换行"></textarea>
       <button type="submit" class="send" id="sendBtn" aria-label="发送">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 20.8 12 3.4 3.6l2.9 7.2L15 12l-8.7 1.2z" fill="currentColor"/></svg>
       </button>
     </form>
   </main>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="lightbox" id="lightbox" hidden>
+  <img id="lightboxImg" alt="图片">
 </div>
 
 <div class="modal" id="nameModal" hidden>

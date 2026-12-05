@@ -26,11 +26,19 @@
             ".validate": "newData.hasChildren(['uid','name','text'])",
             "uid": { ".validate": "newData.isString() && newData.val().length <= 64" },
             "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
-            "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000" },
+            "text": { ".validate": "newData.isString() && newData.val().length <= 1000" },
+            "img": { ".validate": "newData.isBoolean()" },
             "ts": { ".validate": "newData.isNumber()" },
             "$other": { ".validate": false }
           }
         }
+      }
+    },
+
+    "images": {
+      "$id": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.isString() && newData.val().length <= 900000"
       }
     },
 
