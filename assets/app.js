@@ -3,10 +3,13 @@ import {
   getDatabase, ref, set, push, update, remove, get, onValue, onDisconnect,
   serverTimestamp, query, limitToLast,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
+import {
+  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
+  signInWithEmailAndPassword, signOut, updateProfile, sendPasswordResetEmail,
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
 
 const NAME_KEY = 'fastchat.name';
-const UID_KEY = 'fastchat.uid';
 const ROOM_KEY = 'fastchat.room';
 const NOTIFY_KEY = 'fastchat.notify';
 const MAX_LEN = 1000;
@@ -15,6 +18,8 @@ const MAX_IMAGE_BYTES = 620 * 1024;
 
 const state = {
   db: null,
+  auth: null,
+  user: null,
   uid: '',
   name: '',
   roomId: '',
@@ -29,6 +34,7 @@ const state = {
   loadedOnce: false,
   notify: localStorage.getItem(NOTIFY_KEY) === 'on',
   unsubs: [],
+  globalUnsubs: [],
   typingTimer: null,
   lastMsgId: '',
 };
@@ -39,15 +45,6 @@ const $ = (id) => document.getElementById(id);
 /* ---------- 小工具 ---------- */
 
 const rand = (n) => Math.random().toString(36).slice(2, 2 + n);
-
-function getUid() {
-  let uid = localStorage.getItem(UID_KEY);
-  if (!uid) {
-    uid = 'u' + Date.now().toString(36) + rand(4);
-    localStorage.setItem(UID_KEY, uid);
-  }
-  return uid;
-}
 
 function hueOf(s) {
   let h = 0;
@@ -90,6 +87,10 @@ function slugify(v) {
   return s || 'r' + rand(5);
 }
 
+function isEmail(v) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+}
+
 function toast(msg) {
   els.toast.textContent = msg;
   els.toast.hidden = false;
@@ -100,11 +101,13 @@ function toast(msg) {
 /* ---------- 启动 ---------- */
 
 function cacheEls() {
-  ['setup', 'app', 'scrim', 'sidebar', 'myAvatar', 'myName', 'editName', 'statusDot',
-    'newRoom', 'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
-    'shareBtn', 'notifyBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn',
-    'imageInput', 'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm',
-    'nameInput', 'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast']
+  ['setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
+    'loginBtn', 'registerBtn', 'resetBtn', 'app', 'scrim', 'sidebar', 'myAvatar',
+    'myName', 'editName', 'logoutBtn', 'statusDot', 'newRoom', 'roomList', 'connText',
+    'openSidebar', 'roomTitle', 'roomMeta', 'typing', 'shareBtn', 'notifyBtn',
+    'messages', 'composer', 'input', 'sendBtn', 'imageBtn', 'imageInput', 'toasts',
+    'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput', 'randomName',
+    'roomModal', 'roomForm', 'roomInput', 'toast']
     .forEach((id) => { els[id] = $(id); });
 }
 
@@ -115,30 +118,52 @@ function isConfigured() {
 function boot() {
   cacheEls();
   bindUI();
-  state.uid = getUid();
   refreshNotifyBtn();
 
   if (!isConfigured()) {
     els.setup.hidden = false;
+    els.authView.hidden = true;
     els.app.hidden = true;
     return;
   }
   els.setup.hidden = true;
 
-  const saved = localStorage.getItem(NAME_KEY) || '';
-  if (saved) {
-    applyName(saved, false);
-    start();
-  } else {
-    openModal('nameModal');
-    els.nameInput.focus();
-  }
-}
-
-async function start() {
-  els.app.hidden = false;
   const app = initializeApp(firebaseConfig);
   state.db = getDatabase(app);
+  state.auth = getAuth(app);
+
+  onAuthStateChanged(state.auth, (user) => {
+    if (user) {
+      enterChat(user).catch((err) => {
+        console.error(err);
+        showAuth();
+        showAuthError('进不去，检查一下数据库规则是不是已发布');
+      });
+    } else {
+      showAuth();
+    }
+  });
+}
+
+function showAuth() {
+  stopChat();
+  els.app.hidden = true;
+  els.authView.hidden = false;
+  els.setup.hidden = true;
+  els.passwordInput.value = '';
+  setAuthBusy(false);
+  document.title = '登录 · Fast Chat';
+  els.emailInput.focus();
+}
+
+async function enterChat(user) {
+  state.user = user;
+  state.uid = user.uid;
+  state.name = user.displayName || String(user.email || '我').split('@')[0];
+  els.authView.hidden = true;
+  els.app.hidden = false;
+  renderMe();
+  if (state.started) return;
   state.started = true;
 
   setStatus('connecting');
@@ -146,13 +171,85 @@ async function start() {
 
   const fromHash = decodeURIComponent(location.hash.slice(1));
   const room = fromHash || localStorage.getItem(ROOM_KEY) || 'lobby';
-
   await Promise.race([watchRooms(), new Promise((r) => setTimeout(r, 2500))]);
   joinRoom(room);
 
   setInterval(() => {
     if (Object.keys(state.typing).length) renderTyping();
   }, 2000);
+}
+
+function stopChat() {
+  leaveRoom();
+  state.globalUnsubs.forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
+  state.globalUnsubs = [];
+  state.started = false;
+  state.uid = '';
+  state.user = null;
+  state.rooms = {};
+  state.knownIds = new Set();
+}
+
+/* ---------- 登录 / 注册 ---------- */
+
+function showAuthError(msg) {
+  els.authError.textContent = msg || '';
+  els.authError.hidden = !msg;
+}
+
+function setAuthBusy(busy) {
+  els.loginBtn.disabled = busy;
+  els.registerBtn.disabled = busy;
+  els.loginBtn.textContent = busy ? '处理中…' : '登录';
+}
+
+function authErrorMessage(err) {
+  const code = (err && err.code) || '';
+  const map = {
+    'auth/invalid-email': '邮箱格式不对，要写成 name@example.com',
+    'auth/missing-password': '请输入密码',
+    'auth/weak-password': '密码太短了，至少 6 位',
+    'auth/email-already-in-use': '这个邮箱已经注册过了，直接点「登录」',
+    'auth/user-not-found': '这个邮箱还没注册，点「注册」新建',
+    'auth/wrong-password': '密码不对，再试一次',
+    'auth/invalid-credential': '邮箱或密码不对',
+    'auth/invalid-login-credentials': '邮箱或密码不对',
+    'auth/too-many-requests': '试太多次了，等几分钟再试',
+    'auth/network-request-failed': '网络不通，检查一下网络',
+    'auth/operation-not-allowed': '后台还没打开「邮箱/密码」登录，去 Firebase 控制台开一下',
+  };
+  return map[code] || ('登录失败：' + (err && err.message ? err.message : '未知错误'));
+}
+
+async function doAuth(isRegister) {
+  const email = els.emailInput.value.trim();
+  const password = els.passwordInput.value;
+
+  showAuthError('');
+  if (!isEmail(email)) {
+    showAuthError('邮箱格式不对，要写成 name@gmail.com 这样');
+    els.emailInput.focus();
+    return;
+  }
+  if (password.length < 6) {
+    showAuthError('密码至少 6 位');
+    els.passwordInput.focus();
+    return;
+  }
+
+  setAuthBusy(true);
+  try {
+    if (isRegister) {
+      const cred = await createUserWithEmailAndPassword(state.auth, email, password);
+      await updateProfile(cred.user, { displayName: email.split('@')[0] }).catch(() => {});
+    } else {
+      await signInWithEmailAndPassword(state.auth, email, password);
+    }
+  } catch (err) {
+    showAuthError(authErrorMessage(err));
+  } finally {
+    setAuthBusy(false);
+  }
 }
 
 /* ---------- 连接与在线状态 ---------- */
@@ -167,11 +264,12 @@ function setStatus(s) {
 }
 
 function watchConnection() {
-  onValue(ref(state.db, '.info/connected'), (snap) => {
+  const unsub = onValue(ref(state.db, '.info/connected'), (snap) => {
     const online = snap.val() === true;
     setStatus(online ? 'online' : 'offline');
     if (online) attachPresence();
   });
+  state.globalUnsubs.push(unsub);
 }
 
 async function attachPresence() {
@@ -193,12 +291,13 @@ async function attachPresence() {
 function watchRooms() {
   return new Promise((resolve) => {
     let first = true;
-    onValue(ref(state.db, 'roomList'), (snap) => {
+    const unsub = onValue(ref(state.db, 'roomList'), (snap) => {
       state.rooms = snap.val() || {};
       if (!state.rooms.lobby) createRoom('lobby', '大厅').catch(() => {});
       renderRooms();
       if (first) { first = false; resolve(); }
-    });
+    }, () => { if (first) { first = false; resolve(); } });
+    state.globalUnsubs.push(unsub);
   });
 }
 
@@ -259,6 +358,13 @@ function joinRoom(id) {
       });
     }
     state.loadedOnce = true;
+  }, (err) => {
+    console.error(err);
+    els.messages.replaceChildren();
+    const tip = document.createElement('div');
+    tip.className = 'empty';
+    tip.textContent = '读不到消息，检查数据库规则有没有发布';
+    els.messages.appendChild(tip);
   }));
 
   state.unsubs.push(onValue(ref(state.db, `presence/${id}`), (snap) => {
@@ -281,7 +387,7 @@ function leaveRoom() {
   state.unsubs.forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
   state.unsubs = [];
 
-  if (state.db && state.roomId) {
+  if (state.db && state.roomId && state.uid) {
     const room = state.roomId;
     remove(ref(state.db, `presence/${room}/${state.uid}`)).catch(() => {});
     remove(ref(state.db, `typing/${room}/${state.uid}`)).catch(() => {});
@@ -666,7 +772,10 @@ async function sendMessage() {
 
 function applyName(name, persist = true) {
   state.name = name;
-  if (persist) localStorage.setItem(NAME_KEY, name);
+  if (persist) {
+    localStorage.setItem(NAME_KEY, name);
+    if (state.user) updateProfile(state.user, { displayName: name }).catch(() => {});
+  }
   renderMe();
 }
 
@@ -684,14 +793,39 @@ function closeSidebar() { els.app.classList.remove('open'); }
 /* ---------- 事件 ---------- */
 
 function bindUI() {
+  els.authForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    doAuth(false);
+  });
+
+  els.registerBtn.addEventListener('click', () => doAuth(true));
+
+  els.resetBtn.addEventListener('click', async () => {
+    const email = els.emailInput.value.trim();
+    if (!isEmail(email)) {
+      showAuthError('先填一个正确的邮箱，再点忘记密码');
+      els.emailInput.focus();
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(state.auth, email);
+      showAuthError('重置邮件已发到 ' + email + '，去邮箱里点链接改密码');
+    } catch (err) {
+      showAuthError(authErrorMessage(err));
+    }
+  });
+
+  els.logoutBtn.addEventListener('click', () => {
+    signOut(state.auth).catch(() => {});
+  });
+
   els.nameForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const v = els.nameInput.value.trim().slice(0, 16);
     if (!v) { els.nameInput.focus(); return; }
     applyName(v);
     closeModal('nameModal');
-    if (!state.started) start();
-    else attachPresence();
+    if (state.roomId) attachPresence();
   });
 
   els.randomName.addEventListener('click', () => {
@@ -800,7 +934,7 @@ function bindUI() {
   });
 
   window.addEventListener('beforeunload', () => {
-    if (state.db && state.roomId) {
+    if (state.db && state.roomId && state.uid) {
       remove(ref(state.db, `presence/${state.roomId}/${state.uid}`)).catch(() => {});
     }
   });
