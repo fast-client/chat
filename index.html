@@ -12,9 +12,9 @@
 
 <!-- Setup notice when Firebase config is missing -->
 <section class="setup" id="setup" hidden>
-  <h1>One more step: add your Firebase config</h1>
-  <p>Open <code>assets/firebase-config.js</code> and paste the web config from your Firebase console, then refresh.</p>
-  <p class="muted">Also enable Email/Password under Firebase Console → Authentication → Sign-in method.</p>
+  <h1 data-i18n="title.setup">One more step: add your Firebase config</h1>
+  <p data-i18n="setup.body">Open assets/firebase-config.js, paste the web config from your Firebase console, then refresh.</p>
+  <p class="muted" data-i18n="setup.note">Also enable Email/Password under Firebase Console → Authentication → Sign-in method.</p>
 </section>
 
 <!-- Sign in / sign up -->
@@ -23,30 +23,32 @@
     <div class="auth-logo">
       <span class="logo-dot"></span>
       <strong>Fast Chat</strong>
+      <span class="spacer"></span>
+      <button class="link" id="authLang" type="button" data-i18n="lang.label" data-i18n-title="lang.title">中文</button>
     </div>
-    <h1>Sign in to chat</h1>
-    <p class="auth-sub">Use your email and password. First time here? Hit “Create account”.</p>
+    <h1 data-i18n="auth.title">Sign in to chat</h1>
+    <p class="auth-sub" data-i18n="auth.sub">Use your email and password. First time here? Hit “Create account”.</p>
 
     <label class="field">
-      <span>Email</span>
+      <span data-i18n="label.email">Email</span>
       <input id="emailInput" type="email" inputmode="email" autocomplete="email"
-             placeholder="name@gmail.com" spellcheck="false" />
+             placeholder="name@gmail.com" data-i18n-ph="ph.email" spellcheck="false" />
     </label>
 
     <label class="field">
-      <span>Password</span>
+      <span data-i18n="label.password">Password</span>
       <input id="passwordInput" type="password" autocomplete="current-password"
-             placeholder="At least 6 characters" />
+             placeholder="At least 6 characters" data-i18n-ph="ph.password" />
     </label>
 
     <p class="auth-error" id="authError" hidden></p>
 
     <div class="auth-actions">
-      <button class="primary" id="loginBtn" type="submit">Sign in</button>
-      <button class="ghost" id="registerBtn" type="button">Create account</button>
+      <button class="primary" id="loginBtn" type="submit" data-i18n="btn.signin">Sign in</button>
+      <button class="ghost" id="registerBtn" type="button" data-i18n="btn.create">Create account</button>
     </div>
 
-    <button class="link auth-reset" id="resetBtn" type="button">Forgot password?</button>
+    <button class="link auth-reset" id="resetBtn" type="button" data-i18n="btn.forgot">Forgot password?</button>
   </form>
 </section>
 
@@ -60,72 +62,74 @@
       <div class="me-text">
         <strong id="myName">—</strong>
         <span class="me-links">
-          <button class="link" id="editName" type="button">Nickname</button>
-          <button class="link" id="logoutBtn" type="button">Sign out</button>
+          <button class="link" id="editName" type="button" data-i18n="me.nickname">Nickname</button>
+          <button class="link" id="logoutBtn" type="button" data-i18n="me.signout">Sign out</button>
         </span>
       </div>
-      <span class="status-dot" id="statusDot" data-state="connecting" title="Connection status"></span>
+      <span class="status-dot" id="statusDot" data-state="connecting" data-i18n-title="status.title" title="Connection status"></span>
     </div>
 
     <div class="room-head">
-      <span>ROOMS</span>
-      <button class="icon-btn" id="newRoom" type="button" title="New room">＋</button>
+      <span data-i18n="rooms.label">ROOMS</span>
+      <button class="icon-btn" id="newRoom" type="button" data-i18n-title="hint.newroom" title="New room" data-i18n="btn.newroom">＋</button>
     </div>
 
     <nav class="rooms" id="roomList"></nav>
 
-    <div class="conn" id="connText">Connecting…</div>
+    <div class="conn" id="connText" data-i18n="status.connecting">Connecting…</div>
   </aside>
 
   <main class="chat">
     <header class="chat-head">
-      <button class="icon-btn only-mobile" id="openSidebar" type="button" title="Rooms">☰</button>
+      <button class="icon-btn only-mobile" id="openSidebar" type="button" data-i18n-title="hint.rooms" title="Rooms">☰</button>
       <div class="chat-title">
-        <h2 id="roomTitle">Chat</h2>
+        <h2 id="roomTitle" data-i18n="title.chat">Chat</h2>
         <span id="roomMeta">—</span>
       </div>
       <span class="typing" id="typing"></span>
-      <button class="icon-btn" id="notifyBtn" type="button" title="New-message alerts">🔔</button>
-      <button class="icon-btn" id="shareBtn" type="button" title="Copy invite link">⤴</button>
+      <button class="icon-btn" id="langBtn" type="button" data-i18n="lang.label" data-i18n-title="lang.title">中文</button>
+      <button class="icon-btn" id="notifyBtn" type="button" data-i18n-title="hint.notify" title="New-message alerts">🔔</button>
+      <button class="icon-btn" id="shareBtn" type="button" data-i18n-title="hint.share" title="Copy invite link">⤴</button>
     </header>
 
     <div class="messages" id="messages"></div>
 
     <form class="composer" id="composer">
-      <button class="icon-btn" id="imageBtn" type="button" title="Send an image">🖼</button>
+      <button class="icon-btn" id="imageBtn" type="button" data-i18n-title="hint.image" title="Send an image">🖼</button>
       <input id="imageInput" type="file" accept="image/*" hidden />
-      <textarea id="input" rows="1" placeholder="Message…  (Enter to send, Shift+Enter for a new line)" maxlength="1000"></textarea>
-      <button class="send" id="sendBtn" type="submit">Send</button>
+      <textarea id="input" rows="1" placeholder="Message…  (Enter to send, Shift+Enter for a new line)"
+                data-i18n-ph="ph.input" maxlength="1000"></textarea>
+      <button class="send" id="sendBtn" type="submit" data-i18n="btn.send">Send</button>
     </form>
   </main>
 
   <div class="toasts" id="toasts"></div>
 
   <div class="lightbox" id="lightbox" hidden>
-    <img id="lightboxImg" alt="Full size image" />
+    <img id="lightboxImg" alt="Full size image" data-i18n-title="alt.lightbox" />
   </div>
 
   <div class="modal" id="nameModal" hidden>
     <form class="modal-card" id="nameForm">
-      <h3>Your nickname</h3>
-      <input id="nameInput" maxlength="16" placeholder="What others see" />
+      <h3 data-i18n="modal.name">Your nickname</h3>
+      <input id="nameInput" maxlength="16" placeholder="What others see" data-i18n-ph="ph.name" />
       <div class="modal-actions">
-        <button class="link" id="randomName" type="button">Random</button>
+        <button class="link" id="randomName" type="button" data-i18n="btn.random">Random</button>
         <span class="spacer"></span>
-        <button class="ghost" type="button" data-close="nameModal">Cancel</button>
-        <button class="primary" type="submit">Save</button>
+        <button class="ghost" type="button" data-close="nameModal" data-i18n="btn.cancel">Cancel</button>
+        <button class="primary" type="submit" data-i18n="btn.save">Save</button>
       </div>
     </form>
   </div>
 
   <div class="modal" id="roomModal" hidden>
     <form class="modal-card" id="roomForm">
-      <h3>New room</h3>
-      <input id="roomInput" maxlength="20" placeholder="e.g. late-night-builders" />
+      <h3 data-i18n="modal.room">New room</h3>
+      <input id="roomInput" maxlength="20" placeholder="e.g. late-night-builders" data-i18n-ph="ph.room" />
       <div class="modal-actions">
         <span class="spacer"></span>
-        <button class="ghost" type="button" data-close="roomModal">Cancel</button>
-        <button class="primary" type="submit">Create &amp; join</button>
+        <button class="ghost" type="button" data-close="roomModal" data-i18n="btn.cancel">Cancel</button>
+        <button class="primary" type="submit" data-i18n="btn.createjoin">Create &amp; join</button>
       </div>
     </form>
   </div>
