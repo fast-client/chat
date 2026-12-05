@@ -1,31 +1,35 @@
 {
   "rules": {
-    ".read": true,
+    ".read": "auth != null",
     ".write": false,
 
     "roomList": {
       "$room": {
-        ".write": true,
-        "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+        ".write": "auth != null",
+        "name": { ".validate": "newData.isString() && newData.val().length <= 30" },
+        "createdBy": { ".validate": "newData.isString()" },
+        "createdAt": { ".validate": "newData.isNumber()" },
         "last": { ".validate": "newData.isString() && newData.val().length <= 80" },
-        "lastBy": { ".validate": "newData.isString() && newData.val().length <= 24" },
-        "$other": { ".validate": true }
+        "lastBy": { ".validate": "newData.isString() && newData.val().length <= 30" },
+        "lastAt": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
       }
     },
 
     "rooms": {
       "$room": {
         "info": {
-          ".write": "!data.exists() || newData.child('createdBy').val() === data.child('createdBy').val()",
-          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
-          "$other": { ".validate": true }
+          ".write": "auth != null && (!data.exists() || newData.child('createdBy').val() === data.child('createdBy').val())",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 30" },
+          "createdBy": { ".validate": "newData.isString()" },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
         },
         "messages": {
-          "$msg": {
-            ".write": "!data.exists() && newData.exists()",
-            ".validate": "newData.hasChildren(['uid','name','text'])",
+          "$mid": {
+            ".write": "auth != null && !data.exists() && newData.exists() && newData.child('uid').val() === auth.uid",
             "uid": { ".validate": "newData.isString() && newData.val().length <= 64" },
-            "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 30" },
             "text": { ".validate": "newData.isString() && newData.val().length <= 1000" },
             "img": { ".validate": "newData.isBoolean()" },
             "ts": { ".validate": "newData.isNumber()" },
@@ -36,8 +40,8 @@
     },
 
     "images": {
-      "$id": {
-        ".write": "!data.exists() && newData.exists()",
+      "$mid": {
+        ".write": "auth != null && !data.exists() && newData.exists()",
         ".validate": "newData.isString() && newData.val().length <= 900000"
       }
     },
@@ -45,9 +49,8 @@
     "presence": {
       "$room": {
         "$uid": {
-          ".write": true,
-          ".validate": "!newData.exists() || newData.hasChildren(['name'])",
-          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          ".write": "auth != null && auth.uid === $uid",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 30" },
           "at": { ".validate": "newData.isNumber()" },
           "$other": { ".validate": false }
         }
@@ -57,9 +60,8 @@
     "typing": {
       "$room": {
         "$uid": {
-          ".write": true,
-          ".validate": "!newData.exists() || newData.hasChildren(['name'])",
-          "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          ".write": "auth != null && auth.uid === $uid",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 30" },
           "at": { ".validate": "newData.isNumber()" },
           "$other": { ".validate": false }
         }
