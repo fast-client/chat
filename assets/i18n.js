@@ -1,6 +1,6 @@
 /**
  * Tiny i18n layer.
- * Each entry is [english, chinese]. English is the default language.
+ * Each entry is [english, chinese]. Chinese is the default language now.
  * Usage: t('btn.send')  |  t('presence.online', { n: 3 })
  */
 
@@ -118,11 +118,11 @@ const DICT = {
   'toast.notify.denied': ['Permission denied — in-page toasts still work', '未获得授权，页面内弹窗仍然可用'],
 
   /* misc */
-  'lang.label': ['中文', 'EN'],
-  'lang.title': ['切换到中文', 'Switch to English'],
+  'lang.label': ['EN', '中文'],
+  'lang.title': ['Switch to English', '切换到中文'],
 };
 
-let current = 'en';
+let current = 'zh';
 
 export function getLang() {
   return current;
@@ -130,12 +130,12 @@ export function getLang() {
 
 export function initLang() {
   const saved = localStorage.getItem('fastchat.lang');
-  current = saved === 'zh' ? 'zh' : 'en';
+  current = saved === 'en' ? 'en' : 'zh';
   return current;
 }
 
 export function setLang(lang) {
-  current = lang === 'zh' ? 'zh' : 'en';
+  current = lang === 'en' ? 'en' : 'zh';
   localStorage.setItem('fastchat.lang', current);
   document.documentElement.lang = current === 'zh' ? 'zh-CN' : 'en';
   return current;
