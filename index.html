@@ -1,56 +1,56 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0f1117" />
-<title>Fast Chat · 实时聊天</title>
+<title>Fast Chat · Live chat</title>
 <link rel="stylesheet" href="assets/style.css" />
 <link rel="stylesheet" href="assets/auth.css" />
 </head>
 <body>
 
-<!-- 未配置时的引导 -->
+<!-- Setup notice when Firebase config is missing -->
 <section class="setup" id="setup" hidden>
-  <h1>还差一步：填入 Firebase 配置</h1>
-  <p>打开 <code>assets/firebase-config.js</code>，把 Firebase 控制台里的 web 配置整段填进去，保存刷新就能用。</p>
-  <p class="muted">另外记得在 Firebase 控制台 → Authentication → 登录方式里打开「电子邮件/密码」。</p>
+  <h1>One more step: add your Firebase config</h1>
+  <p>Open <code>assets/firebase-config.js</code> and paste the web config from your Firebase console, then refresh.</p>
+  <p class="muted">Also enable Email/Password under Firebase Console → Authentication → Sign-in method.</p>
 </section>
 
-<!-- 登录 / 注册 -->
+<!-- Sign in / sign up -->
 <section class="auth" id="authView" hidden>
   <form class="auth-card" id="authForm" novalidate>
     <div class="auth-logo">
       <span class="logo-dot"></span>
       <strong>Fast Chat</strong>
     </div>
-    <h1>登录后开始聊天</h1>
-    <p class="auth-sub">用邮箱 + 密码进入。第一次来就点「注册新账号」。</p>
+    <h1>Sign in to chat</h1>
+    <p class="auth-sub">Use your email and password. First time here? Hit “Create account”.</p>
 
     <label class="field">
-      <span>邮箱</span>
+      <span>Email</span>
       <input id="emailInput" type="email" inputmode="email" autocomplete="email"
              placeholder="name@gmail.com" spellcheck="false" />
     </label>
 
     <label class="field">
-      <span>密码</span>
+      <span>Password</span>
       <input id="passwordInput" type="password" autocomplete="current-password"
-             placeholder="至少 6 位" />
+             placeholder="At least 6 characters" />
     </label>
 
     <p class="auth-error" id="authError" hidden></p>
 
     <div class="auth-actions">
-      <button class="primary" id="loginBtn" type="submit">登录</button>
-      <button class="ghost" id="registerBtn" type="button">注册新账号</button>
+      <button class="primary" id="loginBtn" type="submit">Sign in</button>
+      <button class="ghost" id="registerBtn" type="button">Create account</button>
     </div>
 
-    <button class="link auth-reset" id="resetBtn" type="button">忘记密码？</button>
+    <button class="link auth-reset" id="resetBtn" type="button">Forgot password?</button>
   </form>
 </section>
 
-<!-- 聊天主界面 -->
+<!-- Chat app -->
 <div class="app" id="app" hidden>
   <div class="scrim" id="scrim"></div>
 
@@ -60,72 +60,72 @@
       <div class="me-text">
         <strong id="myName">—</strong>
         <span class="me-links">
-          <button class="link" id="editName" type="button">改昵称</button>
-          <button class="link" id="logoutBtn" type="button">退出</button>
+          <button class="link" id="editName" type="button">Nickname</button>
+          <button class="link" id="logoutBtn" type="button">Sign out</button>
         </span>
       </div>
-      <span class="status-dot" id="statusDot" data-state="connecting" title="连接状态"></span>
+      <span class="status-dot" id="statusDot" data-state="connecting" title="Connection status"></span>
     </div>
 
     <div class="room-head">
-      <span>聊天室</span>
-      <button class="icon-btn" id="newRoom" type="button" title="新建聊天室">＋</button>
+      <span>ROOMS</span>
+      <button class="icon-btn" id="newRoom" type="button" title="New room">＋</button>
     </div>
 
     <nav class="rooms" id="roomList"></nav>
 
-    <div class="conn" id="connText">连接中…</div>
+    <div class="conn" id="connText">Connecting…</div>
   </aside>
 
   <main class="chat">
     <header class="chat-head">
-      <button class="icon-btn only-mobile" id="openSidebar" type="button" title="聊天室列表">☰</button>
+      <button class="icon-btn only-mobile" id="openSidebar" type="button" title="Rooms">☰</button>
       <div class="chat-title">
-        <h2 id="roomTitle">聊天</h2>
+        <h2 id="roomTitle">Chat</h2>
         <span id="roomMeta">—</span>
       </div>
       <span class="typing" id="typing"></span>
-      <button class="icon-btn" id="notifyBtn" type="button" title="新消息提醒">🔔</button>
-      <button class="icon-btn" id="shareBtn" type="button" title="复制邀请链接">⤴</button>
+      <button class="icon-btn" id="notifyBtn" type="button" title="New-message alerts">🔔</button>
+      <button class="icon-btn" id="shareBtn" type="button" title="Copy invite link">⤴</button>
     </header>
 
     <div class="messages" id="messages"></div>
 
     <form class="composer" id="composer">
-      <button class="icon-btn" id="imageBtn" type="button" title="发送图片">🖼</button>
+      <button class="icon-btn" id="imageBtn" type="button" title="Send an image">🖼</button>
       <input id="imageInput" type="file" accept="image/*" hidden />
-      <textarea id="input" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" maxlength="1000"></textarea>
-      <button class="send" id="sendBtn" type="submit">发送</button>
+      <textarea id="input" rows="1" placeholder="Message…  (Enter to send, Shift+Enter for a new line)" maxlength="1000"></textarea>
+      <button class="send" id="sendBtn" type="submit">Send</button>
     </form>
   </main>
 
   <div class="toasts" id="toasts"></div>
 
   <div class="lightbox" id="lightbox" hidden>
-    <img id="lightboxImg" alt="大图" />
+    <img id="lightboxImg" alt="Full size image" />
   </div>
 
   <div class="modal" id="nameModal" hidden>
     <form class="modal-card" id="nameForm">
-      <h3>你的昵称</h3>
-      <input id="nameInput" maxlength="16" placeholder="别人看到的名字" />
+      <h3>Your nickname</h3>
+      <input id="nameInput" maxlength="16" placeholder="What others see" />
       <div class="modal-actions">
-        <button class="link" id="randomName" type="button">随机一个</button>
+        <button class="link" id="randomName" type="button">Random</button>
         <span class="spacer"></span>
-        <button class="ghost" type="button" data-close="nameModal">取消</button>
-        <button class="primary" type="submit">保存</button>
+        <button class="ghost" type="button" data-close="nameModal">Cancel</button>
+        <button class="primary" type="submit">Save</button>
       </div>
     </form>
   </div>
 
   <div class="modal" id="roomModal" hidden>
     <form class="modal-card" id="roomForm">
-      <h3>新建聊天室</h3>
-      <input id="roomInput" maxlength="20" placeholder="比如：前端摸鱼" />
+      <h3>New room</h3>
+      <input id="roomInput" maxlength="20" placeholder="e.g. late-night-builders" />
       <div class="modal-actions">
         <span class="spacer"></span>
-        <button class="ghost" type="button" data-close="roomModal">取消</button>
-        <button class="primary" type="submit">创建并进入</button>
+        <button class="ghost" type="button" data-close="roomModal">Cancel</button>
+        <button class="primary" type="submit">Create &amp; join</button>
       </div>
     </form>
   </div>
