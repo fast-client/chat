@@ -71,7 +71,6 @@
 
     <div class="room-head">
       <span data-i18n="rooms.label">ROOMS</span>
-      <button class="icon-btn" id="newRoom" type="button" data-i18n-title="hint.newroom" title="New room" data-i18n="btn.newroom">＋</button>
     </div>
 
     <nav class="rooms" id="roomList"></nav>
@@ -121,18 +120,6 @@
     </form>
   </div>
 
-  <div class="modal" id="roomModal" hidden>
-    <form class="modal-card" id="roomForm">
-      <h3 data-i18n="modal.room">New room</h3>
-      <input id="roomInput" maxlength="20" placeholder="e.g. late-night-builders" data-i18n-ph="ph.room" />
-      <div class="modal-actions">
-        <span class="spacer"></span>
-        <button class="ghost" type="button" data-close="roomModal" data-i18n="btn.cancel">Cancel</button>
-        <button class="primary" type="submit" data-i18n="btn.createjoin">Create &amp; join</button>
-      </div>
-    </form>
-  </div>
-
   <div class="toast" id="toast" hidden></div>
 </div>
 
@@ -153,7 +140,7 @@
   </div>
 </div>
 
-<script type="module" src="assets/app.js?v=11"></script>
-<script type="module" src="assets/prune.js?v=1"></script>
+<script type="module" src="assets/app.js?v=12"></script>
+<script type="module" src="assets/prune.js?v=2"></script>
 </body>
 </html>

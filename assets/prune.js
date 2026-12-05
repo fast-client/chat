@@ -16,6 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
+import { ROOMS } from './rooms.js';
 
 const KEEP_DAYS = 20;
 const KEEP_MS = KEEP_DAYS * 24 * 60 * 60 * 1000;
@@ -53,6 +54,16 @@ if (firebaseConfig && firebaseConfig.databaseURL) {
 
   let running = false;
 
+  async function roomIds() {
+    const ids = new Set((Array.isArray(ROOMS) ? ROOMS : []).map((r) => r && r.id).filter(Boolean));
+    try {
+      const snap = await get(ref(db, 'roomList'));
+      const list = snap.val() || {};
+      Object.keys(list).forEach((id) => ids.add(id));
+    } catch (e) { /* rules not published / offline */ }
+    return Array.from(ids);
+  }
+
   async function sweep() {
     if (running) return;
     if (Date.now() - lastRun() < HOUR) return;
@@ -62,9 +73,8 @@ if (firebaseConfig && firebaseConfig.databaseURL) {
     const cutoff = Date.now() - KEEP_MS;
     let removed = 0;
     try {
-      const snap = await get(ref(db, 'roomList'));
-      const rooms = snap.val() || {};
-      for (const id of Object.keys(rooms)) {
+      const ids = await roomIds();
+      for (const id of ids) {
         removed += await pruneRoom(id, cutoff);
         await new Promise((r) => setTimeout(r, 250));
       }

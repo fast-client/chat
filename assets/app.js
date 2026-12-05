@@ -31,6 +31,7 @@ import {
 
 import { firebaseConfig } from './firebase-config.js';
 import { t, initLang, getLang, setLang, applyI18n } from './i18n.js?v=6';
+import { ROOMS } from './rooms.js';
 
 const configured = firebaseConfig && firebaseConfig.databaseURL && firebaseConfig.apiKey;
 
@@ -48,12 +49,10 @@ const els = {};
 const state = {
   user: null,
   roomId: null,
-  rooms: {},
   messages: {},
   typing: {},
   presence: {},
   status: 'connecting',
-  unsubRooms: null,
   unsubMessages: null,
   unsubTyping: null,
   unsubPresence: null,
@@ -71,6 +70,10 @@ const FALLBACK_NAME = 'Guest';
 const SIGNUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const IP_SALT = 'fastchat-signup-v1';
 
+const ROOM_LIST = Array.isArray(ROOMS) ? ROOMS.filter((r) => r && r.id) : [];
+if (!ROOM_LIST.length) ROOM_LIST.push({ id: 'lobby', name: 'Lobby', zh: '大厅' });
+const ROOM_MAP = new Map(ROOM_LIST.map((r) => [r.id, r]));
+
 function $(id) {
   return document.getElementById(id);
 }
@@ -80,11 +83,10 @@ function cacheEls() {
     'setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
     'loginBtn', 'registerBtn', 'resetBtn', 'authSettings', 'settingsBtn', 'app', 'scrim',
     'sidebar', 'myAvatar', 'myName', 'editName', 'logoutBtn', 'statusDot',
-    'newRoom', 'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
+    'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
     'notifyBtn', 'shareBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn',
     'imageInput', 'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput',
-    'roomModal', 'roomForm', 'roomInput', 'toast',
-    'settingsModal', 'setLangEn', 'setLangZh',
+    'toast', 'settingsModal', 'setLangEn', 'setLangZh',
   ].forEach((id) => { els[id] = $(id); });
 }
 
@@ -149,10 +151,27 @@ function fmtDay(ts) {
   return d.toLocaleDateString(getLang() === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
 }
 
-/** Label shown for a room. The built-in lobby follows the UI language. */
-function roomLabel(id, room) {
-  if (id === 'lobby') return t('room.lobby');
-  return (room && room.name) || id;
+/* ---------- rooms come from assets/rooms.js ---------- */
+
+function roomConfig(id) {
+  return ROOM_MAP.get(id) || null;
+}
+
+function isKnownRoom(id) {
+  return ROOM_MAP.has(id);
+}
+
+/** English name, used when writing a new room record. */
+function roomEnglishName(id) {
+  const r = roomConfig(id);
+  return r ? r.name : id;
+}
+
+/** Label shown for a room, following the UI language. */
+function roomLabel(id) {
+  const r = roomConfig(id);
+  if (!r) return id;
+  return getLang() === 'zh' && r.zh ? r.zh : r.name;
 }
 
 function toast(msg, ms = 2200) {
@@ -221,9 +240,9 @@ function applyLangToUi() {
   }
   renderMe();
   renderRooms();
+  renderPresence();
   renderMessages();
   renderTyping();
-  renderPresence();
 }
 
 function onSetLang(lang) {
@@ -427,10 +446,11 @@ function touchPresence(roomId) {
 }
 
 function ensureRoom(roomId) {
+  const title = roomEnglishName(roomId);
   get(ref(db, `rooms/${roomId}/info`)).then((snap) => {
     if (!snap.exists()) {
       set(ref(db, `rooms/${roomId}/info`), {
-        name: roomId === 'lobby' ? 'Lobby' : roomId,
+        name: title,
         createdBy: myName(),
         createdAt: serverTimestamp(),
       }).catch(() => {});
@@ -440,7 +460,7 @@ function ensureRoom(roomId) {
   get(ref(db, `roomList/${roomId}`)).then((snap) => {
     if (!snap.exists()) {
       set(ref(db, `roomList/${roomId}`), {
-        name: roomId === 'lobby' ? 'Lobby' : roomId,
+        name: title,
         createdBy: myName(),
         lastAt: Date.now(),
       }).catch(() => {});
@@ -449,25 +469,16 @@ function ensureRoom(roomId) {
 }
 
 function renderRooms() {
-  const ids = Object.keys(state.rooms).sort((a, b) => {
-    const A = state.rooms[a] || {};
-    const B = state.rooms[b] || {};
-    const av = A.lastAt || 0;
-    const bv = B.lastAt || 0;
-    if (bv !== av) return bv - av;
-    return String(A.name || a).localeCompare(String(B.name || b));
-  });
-
   els.roomList.innerHTML = '';
-  ids.forEach((id) => {
-    const room = state.rooms[id] || {};
+  ROOM_LIST.forEach((room) => {
+    const id = room.id;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'room-item' + (id === state.roomId ? ' active' : '');
     btn.dataset.room = id;
     const count = Object.keys(state.presence[id] || {}).length;
     btn.innerHTML = `
-      <span class="room-name">${escapeHtml(roomLabel(id, room))}</span>
+      <span class="room-name">${escapeHtml(roomLabel(id))}</span>
       <span class="room-dot" ${count ? '' : 'hidden'}></span>`;
     btn.addEventListener('click', () => joinRoom(id));
     els.roomList.appendChild(btn);
@@ -479,8 +490,7 @@ function renderPresence() {
   const row = state.presence[state.roomId] || {};
   const n = Object.keys(row).length;
   const online = n <= 1 ? t('presence.alone') : t('presence.online', { n });
-  const room = state.rooms[state.roomId] || {};
-  const title = roomLabel(state.roomId, room);
+  const title = roomLabel(state.roomId);
   els.roomMeta.textContent = `${title} · ${online}`;
   els.roomTitle.textContent = title;
   document.title = `${title} · Fast Chat`;
@@ -584,7 +594,7 @@ function stopMessages() {
 }
 
 function joinRoom(roomId) {
-  if (!roomId) return;
+  if (!roomId || !isKnownRoom(roomId)) return;
   if (state.roomId && state.user) {
     remove(ref(db, `presence/${state.roomId}/${state.user.uid}`)).catch(() => {});
     remove(ref(db, `typing/${state.roomId}/${state.user.uid}`)).catch(() => {});
@@ -816,30 +826,6 @@ function bindUI() {
     signOut(auth).catch(() => {});
   });
 
-  els.newRoom.addEventListener('click', () => {
-    els.roomInput.value = '';
-    openModal('roomModal');
-    setTimeout(() => els.roomInput.focus(), 60);
-  });
-
-  els.roomForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const raw = els.roomInput.value.trim().replace(/[#./$[\]]/g, '').slice(0, 20);
-    if (!raw) return;
-    const id = raw.toLowerCase().replace(/\s+/g, '-');
-    try {
-      await set(ref(db, `roomList/${id}`), {
-        name: raw,
-        createdBy: myName(),
-        lastAt: Date.now(),
-      });
-      closeModal('roomModal');
-      joinRoom(id);
-    } catch (err) {
-      toast(t('toast.create.failed', { msg: (err && err.message) || '?' }));
-    }
-  });
-
   els.composer.addEventListener('submit', (e) => {
     e.preventDefault();
     sendText();
@@ -930,7 +916,7 @@ function bindUI() {
 
   window.addEventListener('hashchange', () => {
     const id = location.hash.slice(1);
-    if (id && id !== state.roomId) joinRoom(id);
+    if (id && isKnownRoom(id) && id !== state.roomId) joinRoom(id);
   });
 }
 
@@ -940,17 +926,10 @@ function showApp(user) {
   els.app.hidden = false;
   renderMe();
 
-  if (state.unsubRooms) state.unsubRooms();
-  state.unsubRooms = onValue(ref(db, 'roomList'), (snap) => {
-    state.rooms = snap.val() || {};
-    renderRooms();
-  }, () => {
-    toast(t('err.get.in'));
-  });
-
-  const wanted = location.hash.slice(1)
-    || (() => { try { return localStorage.getItem('fastchat.room'); } catch (e) { return ''; } })()
-    || 'lobby';
+  let saved = '';
+  try { saved = localStorage.getItem('fastchat.room') || ''; } catch (e) { /* ignore */ }
+  const fromHash = location.hash.slice(1);
+  const wanted = [fromHash, saved, ROOM_LIST[0].id].find((id) => id && isKnownRoom(id)) || ROOM_LIST[0].id;
   joinRoom(wanted);
 
   if (state.unsubStatus) state.unsubStatus();
@@ -964,7 +943,6 @@ function showApp(user) {
 function showAuth() {
   state.user = null;
   stopMessages();
-  if (state.unsubRooms) { state.unsubRooms(); state.unsubRooms = null; }
   if (state.unsubStatus) { state.unsubStatus(); state.unsubStatus = null; }
   state.roomId = null;
   state.messages = {};
