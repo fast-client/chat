@@ -2,6 +2,15 @@
   "rules": {
     ".read": "auth != null",
     ".write": "auth != null",
+    "signupLimits": {
+      "$key": {
+        ".read": true,
+        ".write": "!data.exists() || data.child('at').val() < now - 604800000",
+        "at": { ".validate": "newData.isNumber()" },
+        "uid": { ".validate": "newData.isString()" },
+        "$other": { ".validate": false }
+      }
+    },
     "roomList": {
       "$roomId": {
         "name": { ".validate": "newData.isString() && newData.val().length <= 24" },

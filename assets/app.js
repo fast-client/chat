@@ -68,6 +68,8 @@ const MAX_CHARS = 1000;
 const MAX_IMAGE_CHARS = 900000;
 const BUBBLE_LIMIT = 200;
 const FALLBACK_NAME = 'Guest';
+const SIGNUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const IP_SALT = 'fastchat-signup-v1';
 
 function $(id) {
   return document.getElementById(id);
@@ -286,6 +288,49 @@ function emailPrefix() {
   return String(email).split('@')[0].replace(/[^\w.\-]/g, '').slice(0, 16);
 }
 
+function sha256Hex(text) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then((buf) => {
+    let out = '';
+    new Uint8Array(buf).forEach((b) => { out += b.toString(16).padStart(2, '0'); });
+    return out;
+  });
+}
+
+/** Hash of the visitor IP, so the raw address is never stored. */
+async function clientIpHash() {
+  try {
+    const res = await fetch('https://api64.ipify.org?format=json', { cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    const ip = String((data && data.ip) || '').trim();
+    if (!ip) return '';
+    return await sha256Hex(IP_SALT + ip);
+  } catch (e) {
+    return '';
+  }
+}
+
+/** One new account per network per week. */
+async function signupGate() {
+  const key = await clientIpHash();
+  if (!key) return { ok: true, key: '' };
+  try {
+    const snap = await get(ref(db, `signupLimits/${key}`));
+    const at = snap.exists() ? Number((snap.val() || {}).at) || 0 : 0;
+    const until = at + SIGNUP_WINDOW_MS;
+    if (at && Date.now() < until) return { ok: false, key, until };
+  } catch (e) { /* cannot check — do not block */ }
+  return { ok: true, key };
+}
+
+function signupBlockedMessage(until) {
+  const zh = getLang() === 'zh';
+  const date = new Date(until).toLocaleDateString(zh ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
+  return zh
+    ? `这个网络最近已经注册过账号了，${date} 之后才能再注册。`
+    : `This network already created an account recently. You can create another one after ${date}.`;
+}
+
 async function doSignIn() {
   const email = els.emailInput.value.trim();
   const password = els.passwordInput.value;
@@ -310,10 +355,18 @@ async function doRegister() {
   authError('');
   setAuthBusy(true, 'create');
   try {
+    const gate = await signupGate();
+    if (!gate.ok) {
+      authError(signupBlockedMessage(gate.until));
+      return;
+    }
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     const fallback = email.split('@')[0].slice(0, 16) || FALLBACK_NAME;
     await updateProfile(cred.user, { displayName: fallback });
     try { localStorage.setItem('fastchat.name', fallback); } catch (e) { /* ignore */ }
+    if (gate.key) {
+      await set(ref(db, `signupLimits/${gate.key}`), { at: Date.now(), uid: cred.user.uid }).catch(() => {});
+    }
   } catch (err) {
     authError(authMessage(err.code));
   } finally {
