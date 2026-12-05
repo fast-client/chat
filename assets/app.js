@@ -8,7 +8,7 @@ import {
   signInWithEmailAndPassword, signOut, updateProfile, sendPasswordResetEmail,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
-import { t, initLang, getLang, toggleLang, applyI18n } from './i18n.js';
+import { t, initLang, getLang, toggleLang, applyI18n } from './i18n.js?v=5';
 
 const NAME_KEY = 'fastchat.name';
 const ROOM_KEY = 'fastchat.room';
@@ -156,12 +156,16 @@ function boot() {
 }
 
 function updateLangBtn() {
+  const zh = getLang() === 'zh';
+  // the label always shows the language you would switch TO
+  const label = zh ? 'EN' : '中文';
+  const tip = zh ? 'Switch to English' : '切换到中文';
   [els.langBtn, els.authLang].forEach((btn) => {
     if (!btn) return;
-    btn.textContent = t('lang.label');
-    btn.title = t('lang.title');
+    btn.textContent = label;
+    btn.title = tip;
   });
-  document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.lang = zh ? 'zh-CN' : 'en';
 }
 
 function onToggleLang() {
