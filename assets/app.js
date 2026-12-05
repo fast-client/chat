@@ -127,7 +127,7 @@ function boot() {
   }
 }
 
-function start() {
+async function start() {
   els.app.hidden = false;
   const app = initializeApp(firebaseConfig);
   state.db = getDatabase(app);
@@ -135,10 +135,12 @@ function start() {
 
   setStatus('connecting');
   watchConnection();
-  watchRooms();
 
   const fromHash = decodeURIComponent(location.hash.slice(1));
   const room = fromHash || localStorage.getItem(ROOM_KEY) || 'lobby';
+
+  // 先等房间列表到位，避免深链进房时把别人的房间名覆盖掉
+  await Promise.race([watchRooms(), new Promise((r) => setTimeout(r, 2500))]);
   joinRoom(room);
 
   setInterval(() => {
@@ -182,10 +184,14 @@ async function attachPresence() {
 /* ---------- 房间 ---------- */
 
 function watchRooms() {
-  onValue(ref(state.db, 'roomList'), (snap) => {
-    state.rooms = snap.val() || {};
-    if (!state.rooms.lobby) createRoom('lobby', '大厅').catch(() => {});
-    renderRooms();
+  return new Promise((resolve) => {
+    let first = true;
+    onValue(ref(state.db, 'roomList'), (snap) => {
+      state.rooms = snap.val() || {};
+      if (!state.rooms.lobby) createRoom('lobby', '大厅').catch(() => {});
+      renderRooms();
+      if (first) { first = false; resolve(); }
+    });
   });
 }
 
@@ -213,9 +219,9 @@ function joinRoom(id) {
   if (!state.rooms[id]) createRoom(id, roomLabel(id)).catch(() => {});
 
   els.messages.replaceChildren();
-  els.roomTitle.textContent = state.rooms[id]?.name || roomLabel(id);
   els.roomMeta.textContent = '连接中…';
   els.typing.textContent = '';
+  renderTitle();
 
   const q = query(ref(state.db, `rooms/${id}/messages`), limitToLast(HISTORY));
   state.unsubs.push(onValue(q, (snap) => {
