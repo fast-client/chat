@@ -1,0 +1,185 @@
+/* 登录页 + 新元素补充样式（与 style.css 叠加使用） */
+
+/* ---------- 登录 ---------- */
+.auth {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px 18px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: linear-gradient(180deg, #1b2030, #161a26);
+  border: 1px solid #2a3042;
+  border-radius: 20px;
+  padding: 30px 26px 26px;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, .45);
+}
+
+.auth-logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  letter-spacing: .3px;
+  color: #e7eaf3;
+}
+
+.logo-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6c8cff, #8f6cff);
+  box-shadow: 0 0 14px rgba(108, 140, 255, .8);
+}
+
+.auth-card h1 {
+  margin: 18px 0 6px;
+  font-size: 23px;
+  letter-spacing: -.2px;
+  color: #e7eaf3;
+}
+
+.auth-sub {
+  margin: 0 0 20px;
+  color: #8e96ad;
+  font-size: 13px;
+}
+
+.field {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.field > span {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #8e96ad;
+}
+
+.field input {
+  width: 100%;
+  padding: 12px 14px;
+  background: #10141f;
+  border: 1px solid #2a3042;
+  border-radius: 11px;
+  color: #e7eaf3;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.field input:focus {
+  border-color: #6c8cff;
+  box-shadow: 0 0 0 3px rgba(108, 140, 255, .18);
+}
+
+.field input::placeholder { color: #5c6478; }
+
+.auth-error {
+  margin: 4px 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 108, 108, .12);
+  border: 1px solid rgba(255, 108, 108, .3);
+  color: #ff9a9a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.auth-actions .primary,
+.auth-actions .ghost {
+  flex: 1;
+  padding: 12px 16px;
+  border-radius: 11px;
+}
+
+.auth-reset {
+  display: block;
+  margin: 16px auto 0;
+  font-size: 12px;
+}
+
+/* ---------- 按钮 ---------- */
+.primary {
+  background: linear-gradient(135deg, #6c8cff, #8f6cff);
+  border: 1px solid transparent;
+  color: #fff;
+  font-weight: 600;
+  transition: filter .15s, transform .05s;
+}
+.primary:hover { filter: brightness(1.08); }
+.primary:active { transform: translateY(1px); }
+.primary:disabled { opacity: .6; cursor: default; }
+
+.ghost {
+  background: transparent;
+  border: 1px solid #2a3042;
+  color: #e7eaf3;
+  transition: background .15s, border-color .15s;
+}
+.ghost:hover { background: #212637; border-color: #3a4257; }
+
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #8e96ad;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color .15s;
+}
+.link:hover { color: #6c8cff; }
+
+/* ---------- 侧栏补充 ---------- */
+.me-links {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.status-dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8e96ad;
+  flex: 0 0 auto;
+}
+.status-dot[data-state="online"] { background: #3ddc97; box-shadow: 0 0 10px rgba(61, 220, 151, .8); }
+.status-dot[data-state="offline"] { background: #ff6c6c; }
+
+/* ---------- 移动端 ---------- */
+.only-mobile { display: none; }
+
+@media (max-width: 760px) {
+  .only-mobile { display: grid; }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 84%;
+    max-width: 320px;
+    z-index: 70;
+    transform: translateX(-102%);
+    transition: transform .24s ease;
+  }
+  .app.open .sidebar { transform: translateX(0); }
+
+  .scrim { display: none; }
+  .app.open .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, .55);
+    z-index: 65;
+  }
+}
