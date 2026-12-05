@@ -18,7 +18,6 @@ import {
   serverTimestamp,
   query,
   limitToLast,
-  orderByChild,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 import {
   getAuth,
@@ -68,6 +67,7 @@ const state = {
 const MAX_CHARS = 1000;
 const MAX_IMAGE_CHARS = 900000;
 const BUBBLE_LIMIT = 200;
+const FALLBACK_NAME = 'Guest';
 
 function $(id) {
   return document.getElementById(id);
@@ -81,7 +81,7 @@ function cacheEls() {
     'newRoom', 'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing',
     'notifyBtn', 'shareBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn',
     'imageInput', 'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput',
-    'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast',
+    'roomModal', 'roomForm', 'roomInput', 'toast',
     'settingsModal', 'setLangEn', 'setLangZh',
   ].forEach((id) => { els[id] = $(id); });
 }
@@ -151,12 +151,6 @@ function fmtDay(ts) {
 function roomLabel(id, room) {
   if (id === 'lobby') return t('room.lobby');
   return (room && room.name) || id;
-}
-
-function randomName() {
-  const pool = ['Nova', 'Echo', 'Pippin', 'Juno', 'Milo', 'Sora', 'Atlas', 'Luna', 'Kai', 'Iris'];
-  const suffix = Math.floor(10 + Math.random() * 90);
-  return `${pool[Math.floor(Math.random() * pool.length)]}${suffix}`;
 }
 
 function toast(msg, ms = 2200) {
@@ -287,6 +281,11 @@ function setAuthBusy(busy, which) {
   }
 }
 
+function emailPrefix() {
+  const email = (state.user && state.user.email) || els.emailInput.value || '';
+  return String(email).split('@')[0].replace(/[^\w.\-]/g, '').slice(0, 16);
+}
+
 async function doSignIn() {
   const email = els.emailInput.value.trim();
   const password = els.passwordInput.value;
@@ -312,7 +311,7 @@ async function doRegister() {
   setAuthBusy(true, 'create');
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
-    const fallback = email.split('@')[0].slice(0, 16) || randomName();
+    const fallback = email.split('@')[0].slice(0, 16) || FALLBACK_NAME;
     await updateProfile(cred.user, { displayName: fallback });
     try { localStorage.setItem('fastchat.name', fallback); } catch (e) { /* ignore */ }
   } catch (err) {
@@ -337,11 +336,12 @@ async function doReset() {
   }
 }
 
+/** No random names: saved nickname → account display name → email prefix → Guest. */
 function myName() {
   let saved = '';
   try { saved = localStorage.getItem('fastchat.name') || ''; } catch (e) { /* ignore */ }
   const fromAuth = state.user && state.user.displayName ? state.user.displayName : '';
-  return (saved || fromAuth || randomName()).slice(0, 16);
+  return (saved || fromAuth || emailPrefix() || FALLBACK_NAME).slice(0, 16);
 }
 
 function renderMe() {
@@ -754,10 +754,6 @@ function bindUI() {
     e.preventDefault();
     await saveName(els.nameInput.value);
     closeModal('nameModal');
-  });
-
-  els.randomName.addEventListener('click', () => {
-    els.nameInput.value = randomName();
   });
 
   els.logoutBtn.addEventListener('click', () => {
