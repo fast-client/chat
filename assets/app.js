@@ -42,7 +42,7 @@ const state = {
 const els = {};
 const $ = (id) => document.getElementById(id);
 
-/* ---------- 小工具 ---------- */
+/* ---------- helpers ---------- */
 
 const rand = (n) => Math.random().toString(36).slice(2, 2 + n);
 
@@ -58,7 +58,7 @@ function initial(s) {
 }
 
 function fmtTime(ts) {
-  return new Date(ts || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts || Date.now()).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 }
 
 function dayKey(ts) {
@@ -71,10 +71,10 @@ function dayLabel(ts) {
   const today = new Date();
   const yest = new Date();
   yest.setDate(today.getDate() - 1);
-  if (dayKey(d) === dayKey(today)) return '今天';
-  if (dayKey(d) === dayKey(yest)) return '昨天';
-  const s = d.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
-  return d.getFullYear() === today.getFullYear() ? s : `${d.getFullYear()}年${s}`;
+  if (dayKey(d) === dayKey(today)) return 'Today';
+  if (dayKey(d) === dayKey(yest)) return 'Yesterday';
+  const s = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  return d.getFullYear() === today.getFullYear() ? s : `${s}, ${d.getFullYear()}`;
 }
 
 function slugify(v) {
@@ -98,7 +98,7 @@ function toast(msg) {
   toast.t = setTimeout(() => { els.toast.hidden = true; }, 2400);
 }
 
-/* ---------- 启动 ---------- */
+/* ---------- boot ---------- */
 
 function cacheEls() {
   ['setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
@@ -137,7 +137,7 @@ function boot() {
       enterChat(user).catch((err) => {
         console.error(err);
         showAuth();
-        showAuthError('进不去，检查一下数据库规则是不是已发布');
+        showAuthError('Could not get in — check that the database rules are published.');
       });
     } else {
       showAuth();
@@ -152,14 +152,14 @@ function showAuth() {
   els.setup.hidden = true;
   els.passwordInput.value = '';
   setAuthBusy(false);
-  document.title = '登录 · Fast Chat';
+  document.title = 'Sign in · Fast Chat';
   els.emailInput.focus();
 }
 
 async function enterChat(user) {
   state.user = user;
   state.uid = user.uid;
-  state.name = user.displayName || String(user.email || '我').split('@')[0];
+  state.name = user.displayName || String(user.email || 'me').split('@')[0];
   els.authView.hidden = true;
   els.app.hidden = false;
   renderMe();
@@ -190,7 +190,7 @@ function stopChat() {
   state.knownIds = new Set();
 }
 
-/* ---------- 登录 / 注册 ---------- */
+/* ---------- auth ---------- */
 
 function showAuthError(msg) {
   els.authError.textContent = msg || '';
@@ -200,25 +200,25 @@ function showAuthError(msg) {
 function setAuthBusy(busy) {
   els.loginBtn.disabled = busy;
   els.registerBtn.disabled = busy;
-  els.loginBtn.textContent = busy ? '处理中…' : '登录';
+  els.loginBtn.textContent = busy ? 'Working…' : 'Sign in';
 }
 
 function authErrorMessage(err) {
   const code = (err && err.code) || '';
   const map = {
-    'auth/invalid-email': '邮箱格式不对，要写成 name@example.com',
-    'auth/missing-password': '请输入密码',
-    'auth/weak-password': '密码太短了，至少 6 位',
-    'auth/email-already-in-use': '这个邮箱已经注册过了，直接点「登录」',
-    'auth/user-not-found': '这个邮箱还没注册，点「注册」新建',
-    'auth/wrong-password': '密码不对，再试一次',
-    'auth/invalid-credential': '邮箱或密码不对',
-    'auth/invalid-login-credentials': '邮箱或密码不对',
-    'auth/too-many-requests': '试太多次了，等几分钟再试',
-    'auth/network-request-failed': '网络不通，检查一下网络',
-    'auth/operation-not-allowed': '后台还没打开「邮箱/密码」登录，去 Firebase 控制台开一下',
+    'auth/invalid-email': 'That email address looks wrong. Use name@example.com',
+    'auth/missing-password': 'Please enter your password',
+    'auth/weak-password': 'Password is too short — at least 6 characters',
+    'auth/email-already-in-use': 'This email is already registered — just hit “Sign in”',
+    'auth/user-not-found': 'No account for this email yet — hit “Create account”',
+    'auth/wrong-password': 'Wrong password, try again',
+    'auth/invalid-credential': 'Email or password is incorrect',
+    'auth/invalid-login-credentials': 'Email or password is incorrect',
+    'auth/too-many-requests': 'Too many attempts — wait a few minutes',
+    'auth/network-request-failed': 'Network problem — check your connection',
+    'auth/operation-not-allowed': 'Email/Password sign-in is not enabled in the Firebase console yet',
   };
-  return map[code] || ('登录失败：' + (err && err.message ? err.message : '未知错误'));
+  return map[code] || ('Sign-in failed: ' + (err && err.message ? err.message : 'unknown error'));
 }
 
 async function doAuth(isRegister) {
@@ -227,12 +227,12 @@ async function doAuth(isRegister) {
 
   showAuthError('');
   if (!isEmail(email)) {
-    showAuthError('邮箱格式不对，要写成 name@gmail.com 这样');
+    showAuthError('Enter a valid email address, e.g. name@gmail.com');
     els.emailInput.focus();
     return;
   }
   if (password.length < 6) {
-    showAuthError('密码至少 6 位');
+    showAuthError('Password must be at least 6 characters');
     els.passwordInput.focus();
     return;
   }
@@ -252,15 +252,15 @@ async function doAuth(isRegister) {
   }
 }
 
-/* ---------- 连接与在线状态 ---------- */
+/* ---------- connection & presence ---------- */
 
 function setStatus(s) {
   els.statusDot.dataset.state = s;
   els.connText.textContent = s === 'online'
-    ? '已连接 Firebase'
+    ? 'Connected to Firebase'
     : s === 'connecting'
-      ? '连接中…'
-      : '连接断开，正在重试…';
+      ? 'Connecting…'
+      : 'Disconnected — reconnecting…';
 }
 
 function watchConnection() {
@@ -286,14 +286,14 @@ async function attachPresence() {
   }
 }
 
-/* ---------- 房间 ---------- */
+/* ---------- rooms ---------- */
 
 function watchRooms() {
   return new Promise((resolve) => {
     let first = true;
     const unsub = onValue(ref(state.db, 'roomList'), (snap) => {
       state.rooms = snap.val() || {};
-      if (!state.rooms.lobby) createRoom('lobby', '大厅').catch(() => {});
+      if (!state.rooms.lobby) createRoom('lobby', 'Lobby').catch(() => {});
       renderRooms();
       if (first) { first = false; resolve(); }
     }, () => { if (first) { first = false; resolve(); } });
@@ -302,7 +302,7 @@ function watchRooms() {
 }
 
 function roomLabel(id) {
-  return id === 'lobby' ? '大厅' : id;
+  return id === 'lobby' ? 'Lobby' : id;
 }
 
 async function createRoom(id, name) {
@@ -327,7 +327,7 @@ function joinRoom(id) {
   if (!state.rooms[id]) createRoom(id, roomLabel(id)).catch(() => {});
 
   els.messages.replaceChildren();
-  els.roomMeta.textContent = '连接中…';
+  els.roomMeta.textContent = 'Connecting…';
   els.typing.textContent = '';
   renderTitle();
 
@@ -352,9 +352,9 @@ function joinRoom(id) {
     if (state.loadedOnce) {
       fresh.forEach((m) => {
         if (m.uid === state.uid) return;
-        const preview = m.img ? '[图片]' : (m.text || '');
-        showToast(m.name || '匿名', preview);
-        pushNotification(m.name || '匿名', preview);
+        const preview = m.img ? '[Image]' : (m.text || '');
+        showToast(m.name || 'Someone', preview);
+        pushNotification(m.name || 'Someone', preview);
       });
     }
     state.loadedOnce = true;
@@ -363,7 +363,7 @@ function joinRoom(id) {
     els.messages.replaceChildren();
     const tip = document.createElement('div');
     tip.className = 'empty';
-    tip.textContent = '读不到消息，检查数据库规则有没有发布';
+    tip.textContent = 'Could not load messages — check that the database rules are published.';
     els.messages.appendChild(tip);
   }));
 
@@ -398,7 +398,7 @@ function leaveRoom() {
   state.messages = [];
 }
 
-/* ---------- 渲染 ---------- */
+/* ---------- render ---------- */
 
 function renderMe() {
   els.myName.textContent = state.name;
@@ -409,8 +409,8 @@ function renderMe() {
 
 function renderTitle() {
   const name = state.rooms[state.roomId]?.name || (state.roomId ? roomLabel(state.roomId) : '');
-  els.roomTitle.textContent = name || '聊天';
-  document.title = name ? `${name} · Fast Chat` : 'Fast Chat · 实时聊天';
+  els.roomTitle.textContent = name || 'Chat';
+  document.title = name ? `${name} · Fast Chat` : 'Fast Chat · Live chat';
 }
 
 function renderRooms() {
@@ -419,7 +419,7 @@ function renderRooms() {
     .sort((a, b) => {
       if (a.id === 'lobby') return -1;
       if (b.id === 'lobby') return 1;
-      return (b.lastAt || 0) - (a.lastAt || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+      return (b.lastAt || 0) - (a.lastAt || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'en');
     });
 
   if (state.roomId && !list.some((r) => r.id === state.roomId)) {
@@ -443,8 +443,8 @@ function renderRooms() {
     const prev = document.createElement('span');
     prev.className = 'room-prev';
     prev.textContent = r.last
-      ? `${r.lastBy ? r.lastBy + '：' : ''}${r.last}`
-      : '还没有人说话';
+      ? `${r.lastBy ? r.lastBy + ': ' : ''}${r.last}`
+      : 'No messages yet';
 
     a.append(name, time, prev);
     if (r.id !== state.roomId && r.lastAt && r.lastAt > (state.seen[r.id] || 0)) {
@@ -460,7 +460,7 @@ function renderRooms() {
 function imageNode(m) {
   const img = document.createElement('img');
   img.className = 'msg-img';
-  img.alt = '图片';
+  img.alt = 'Image';
   img.decoding = 'async';
 
   const cached = state.imgCache.get(m.id);
@@ -499,7 +499,7 @@ function messageEl(m, mine, grouped) {
     meta.className = 'msg-meta';
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = mine ? '我' : (m.name || '匿名');
+    who.textContent = mine ? 'You' : (m.name || 'Someone');
     const time = document.createElement('time');
     time.textContent = fmtTime(m.ts);
     meta.append(who, time);
@@ -528,9 +528,9 @@ function renderMessages() {
     const empty = document.createElement('div');
     empty.className = 'empty';
     const t = document.createElement('strong');
-    t.textContent = '这里还没有消息';
+    t.textContent = 'No messages yet';
     const s = document.createElement('span');
-    s.textContent = '发第一句，打个招呼吧。';
+    s.textContent = 'Be the first to say hi.';
     empty.append(t, s);
     frag.appendChild(empty);
   }
@@ -564,14 +564,14 @@ function renderMessages() {
 
 function renderPresence() {
   const n = Object.keys(state.presence || {}).length;
-  els.roomMeta.textContent = n ? `${n} 人在线` : '当前只有你';
+  els.roomMeta.textContent = n ? `${n} online` : 'Just you here';
 }
 
 function renderTyping() {
   const now = Date.now();
   const names = Object.entries(state.typing)
     .filter(([uid, v]) => uid !== state.uid && v && now - (v.at || 0) < 6000)
-    .map(([, v]) => v.name || '有人');
+    .map(([, v]) => v.name || 'Someone');
 
   if (!names.length) {
     els.typing.textContent = '';
@@ -579,11 +579,11 @@ function renderTyping() {
   }
   const uniq = [...new Set(names)];
   els.typing.textContent = uniq.length === 1
-    ? `${uniq[0]} 正在输入…`
-    : `${uniq.slice(0, 2).join('、')} 正在输入…`;
+    ? `${uniq[0]} is typing…`
+    : `${uniq.slice(0, 2).join(', ')} are typing…`;
 }
 
-/* ---------- 顶部弹窗 / 系统通知 ---------- */
+/* ---------- toasts & notifications ---------- */
 
 function showToast(name, text) {
   const box = document.createElement('div');
@@ -601,12 +601,12 @@ function showToast(name, text) {
 function refreshNotifyBtn() {
   if (!('Notification' in window)) {
     els.notifyBtn.disabled = true;
-    els.notifyBtn.title = '当前浏览器不支持系统通知';
+    els.notifyBtn.title = 'This browser does not support notifications';
     return;
   }
   const on = state.notify && Notification.permission === 'granted';
   els.notifyBtn.classList.toggle('on', on);
-  els.notifyBtn.title = on ? '新消息提醒已开启' : '开启新消息提醒';
+  els.notifyBtn.title = on ? 'New-message alerts on' : 'Turn on new-message alerts';
 }
 
 function pushNotification(name, text) {
@@ -617,10 +617,10 @@ function pushNotification(name, text) {
     const n = new Notification(name, { body: text, tag: 'fastchat' });
     n.onclick = () => { window.focus(); n.close(); };
     setTimeout(() => n.close(), 8000);
-  } catch (e) { /* 通知失败不影响聊天 */ }
+  } catch (e) { /* notifications must never break chat */ }
 }
 
-/* ---------- 大图 ---------- */
+/* ---------- lightbox ---------- */
 
 function openLightbox(src) {
   if (!src) return;
@@ -633,15 +633,15 @@ function closeLightbox() {
   els.lightboxImg.removeAttribute('src');
 }
 
-/* ---------- 图片 ---------- */
+/* ---------- images ---------- */
 
 function compressImage(file, maxSize, quality) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onerror = () => reject(new Error('Could not read the image'));
     reader.onload = (e) => {
       const img = new Image();
-      img.onerror = () => reject(new Error('图片解析失败'));
+      img.onerror = () => reject(new Error('Could not decode the image'));
       img.onload = () => {
         let { width, height } = img;
         const scale = Math.min(1, maxSize / Math.max(width, height));
@@ -653,7 +653,7 @@ function compressImage(file, maxSize, quality) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
         canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('压缩失败'))),
+          (blob) => (blob ? resolve(blob) : reject(new Error('Compression failed'))),
           'image/jpeg',
           quality,
         );
@@ -668,7 +668,7 @@ function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('图片转换失败'));
+    reader.onerror = () => reject(new Error('Could not convert the image'));
     reader.readAsDataURL(blob);
   });
 }
@@ -677,18 +677,18 @@ async function sendImage(file) {
   if (!file || !state.db || !state.roomId) return;
   els.imageBtn.disabled = true;
   els.sendBtn.disabled = true;
-  toast('图片处理中…');
+  toast('Processing image…');
 
   try {
     let blob = await compressImage(file, 1080, 0.78);
     if (blob.size > MAX_IMAGE_BYTES) blob = await compressImage(file, 700, 0.6);
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error('图片太大，换一张小一点的');
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error('Image is too large — try a smaller one');
 
     const dataUrl = await blobToDataUrl(blob);
     const msgRef = push(ref(state.db, `rooms/${state.roomId}/messages`));
     const id = msgRef.key;
 
-    // 先写图片，再写消息，避免消息先到、图还没到
+    // write the image first, then the message, so the message never shows an empty bubble
     await set(ref(state.db, `images/${id}`), dataUrl);
     await set(msgRef, {
       uid: state.uid,
@@ -698,12 +698,12 @@ async function sendImage(file) {
       ts: serverTimestamp(),
     });
     update(ref(state.db, `roomList/${state.roomId}`), {
-      last: '[图片]',
+      last: '[Image]',
       lastBy: state.name,
       lastAt: serverTimestamp(),
     }).catch(() => {});
   } catch (err) {
-    toast('图片发送失败：' + (err?.message || '请重试'));
+    toast('Image send failed: ' + (err?.message || 'please try again'));
   } finally {
     els.imageBtn.disabled = false;
     els.sendBtn.disabled = false;
@@ -711,7 +711,7 @@ async function sendImage(file) {
   }
 }
 
-/* ---------- 发送 ---------- */
+/* ---------- sending ---------- */
 
 function autosize() {
   const t = els.input;
@@ -737,7 +737,7 @@ async function sendMessage() {
   const text = els.input.value.trim();
   if (!text || !state.db || !state.roomId) return;
   if (text.length > MAX_LEN) {
-    toast(`最多 ${MAX_LEN} 个字`);
+    toast(`Up to ${MAX_LEN} characters`);
     return;
   }
 
@@ -761,14 +761,14 @@ async function sendMessage() {
   } catch (err) {
     els.input.value = text;
     autosize();
-    toast('发送失败：' + (err?.message || '检查数据库规则'));
+    toast('Send failed: ' + (err?.message || 'check the database rules'));
   } finally {
     els.sendBtn.disabled = false;
     els.input.focus();
   }
 }
 
-/* ---------- 昵称 / 弹窗 ---------- */
+/* ---------- nickname & modals ---------- */
 
 function applyName(name, persist = true) {
   state.name = name;
@@ -790,7 +790,7 @@ function closeModal(id) {
 function openSidebar() { els.app.classList.add('open'); }
 function closeSidebar() { els.app.classList.remove('open'); }
 
-/* ---------- 事件 ---------- */
+/* ---------- events ---------- */
 
 function bindUI() {
   els.authForm.addEventListener('submit', (e) => {
@@ -803,13 +803,13 @@ function bindUI() {
   els.resetBtn.addEventListener('click', async () => {
     const email = els.emailInput.value.trim();
     if (!isEmail(email)) {
-      showAuthError('先填一个正确的邮箱，再点忘记密码');
+      showAuthError('Type a valid email first, then tap “Forgot password?”');
       els.emailInput.focus();
       return;
     }
     try {
       await sendPasswordResetEmail(state.auth, email);
-      showAuthError('重置邮件已发到 ' + email + '，去邮箱里点链接改密码');
+      showAuthError('Reset link sent to ' + email + ' — open it to set a new password.');
     } catch (err) {
       showAuthError(authErrorMessage(err));
     }
@@ -829,8 +829,8 @@ function bindUI() {
   });
 
   els.randomName.addEventListener('click', () => {
-    const a = ['路过的猫', '深夜写码人', '一颗土豆', '海边的卡夫卡', '摸鱼专员', '蓝色闪电', '橘子汽水', '不困星人'];
-    els.nameInput.value = a[Math.floor(Math.random() * a.length)] + Math.floor(Math.random() * 90 + 10);
+    const a = ['Night Owl', 'Pixel Cat', 'Little Potato', 'Sea Breeze', 'Coffee First', 'Blue Flash', 'Lemon Soda', 'Insomniac'];
+    els.nameInput.value = a[Math.floor(Math.random() * a.length)] + ' ' + Math.floor(Math.random() * 90 + 10);
     els.nameInput.focus();
   });
 
@@ -853,7 +853,7 @@ function bindUI() {
     if (!name) { els.roomInput.focus(); return; }
     const id = slugify(name);
     closeModal('roomModal');
-    if (!state.rooms[id]) createRoom(id, name).catch((err) => toast('创建失败：' + err.message));
+    if (!state.rooms[id]) createRoom(id, name).catch((err) => toast('Could not create room: ' + err.message));
     joinRoom(id);
   });
 
@@ -875,7 +875,7 @@ function bindUI() {
     const url = location.href;
     try {
       await navigator.clipboard.writeText(url);
-      toast('邀请链接已复制');
+      toast('Invite link copied');
     } catch (err) {
       toast(url);
     }
@@ -883,21 +883,21 @@ function bindUI() {
 
   els.notifyBtn.addEventListener('click', async () => {
     if (!('Notification' in window)) {
-      toast('当前浏览器不支持系统通知，顶部弹窗仍然可用');
+      toast('This browser does not support system notifications; in-page toasts still work');
       return;
     }
     if (state.notify && Notification.permission === 'granted') {
       state.notify = false;
       localStorage.setItem(NOTIFY_KEY, 'off');
       refreshNotifyBtn();
-      toast('已关闭新消息提醒');
+      toast('New-message alerts off');
       return;
     }
     const perm = await Notification.requestPermission();
     state.notify = perm === 'granted';
     localStorage.setItem(NOTIFY_KEY, state.notify ? 'on' : 'off');
     refreshNotifyBtn();
-    toast(state.notify ? '已开启：来新消息会弹通知' : '未获得授权，页面内弹窗仍然可用');
+    toast(state.notify ? 'Alerts on — you will be notified of new messages' : 'Permission denied — in-page toasts still work');
   });
 
   els.imageBtn.addEventListener('click', () => els.imageInput.click());
