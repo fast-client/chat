@@ -1,6 +1,6 @@
 /**
  * Tiny i18n layer.
- * Each entry is [english, chinese]. Chinese is the default language now.
+ * Each entry is [english, chinese]. English is the default language.
  * Usage: t('btn.send')  |  t('presence.online', { n: 3 })
  */
 
@@ -70,7 +70,7 @@ const DICT = {
   'alt.lightbox': ['Full size image', '大图'],
 
   /* status */
-  'status.online': ['Connected to Firebase', '已连接 Firebase'],
+  'status.online': ['Connected', '已连接'],
   'status.connecting': ['Connecting…', '连接中…'],
   'status.offline': ['Disconnected — reconnecting…', '连接断开，正在重试…'],
 
@@ -117,12 +117,16 @@ const DICT = {
   'toast.notify.off': ['New-message alerts off', '已关闭新消息提醒'],
   'toast.notify.denied': ['Permission denied — in-page toasts still work', '未获得授权，页面内弹窗仍然可用'],
 
-  /* misc */
+  /* settings */
+  'settings.title': ['Settings', '设置'],
+  'settings.lang': ['Language', '语言'],
+  'btn.close': ['Close', '关闭'],
+  'hint.settings': ['Settings', '设置'],
   'lang.label': ['中文', 'EN'],
   'lang.title': ['切换到中文', 'Switch to English'],
 };
 
-let current = 'zh';
+let current = 'en';
 
 function readSaved() {
   try {
@@ -143,12 +147,12 @@ export function getLang() {
 }
 
 export function initLang() {
-  current = readSaved() === 'en' ? 'en' : 'zh';
+  current = readSaved() === 'zh' ? 'zh' : 'en';
   return current;
 }
 
 export function setLang(lang) {
-  current = lang === 'en' ? 'en' : 'zh';
+  current = lang === 'zh' ? 'zh' : 'en';
   writeSaved(current);
   document.documentElement.lang = current === 'zh' ? 'zh-CN' : 'en';
   return current;
