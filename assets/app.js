@@ -8,6 +8,7 @@ import {
   signInWithEmailAndPassword, signOut, updateProfile, sendPasswordResetEmail,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
+import { t, initLang, getLang, toggleLang, applyI18n } from './i18n.js';
 
 const NAME_KEY = 'fastchat.name';
 const ROOM_KEY = 'fastchat.room';
@@ -24,6 +25,7 @@ const state = {
   name: '',
   roomId: '',
   started: false,
+  status: 'connecting',
   rooms: {},
   messages: [],
   presence: {},
@@ -46,6 +48,10 @@ const $ = (id) => document.getElementById(id);
 
 const rand = (n) => Math.random().toString(36).slice(2, 2 + n);
 
+function locale() {
+  return getLang() === 'zh' ? 'zh-CN' : 'en-US';
+}
+
 function hueOf(s) {
   let h = 0;
   for (const ch of String(s || '?')) h = (h * 31 + ch.codePointAt(0)) % 360;
@@ -53,12 +59,12 @@ function hueOf(s) {
 }
 
 function initial(s) {
-  const t = String(s || '?').trim();
-  return (t.charAt(0) || '?').toUpperCase();
+  const v = String(s || '?').trim();
+  return (v.charAt(0) || '?').toUpperCase();
 }
 
 function fmtTime(ts) {
-  return new Date(ts || Date.now()).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts || Date.now()).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 function dayKey(ts) {
@@ -71,10 +77,11 @@ function dayLabel(ts) {
   const today = new Date();
   const yest = new Date();
   yest.setDate(today.getDate() - 1);
-  if (dayKey(d) === dayKey(today)) return 'Today';
-  if (dayKey(d) === dayKey(yest)) return 'Yesterday';
-  const s = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
-  return d.getFullYear() === today.getFullYear() ? s : `${s}, ${d.getFullYear()}`;
+  if (dayKey(d) === dayKey(today)) return t('day.today');
+  if (dayKey(d) === dayKey(yest)) return t('day.yesterday');
+  const s = d.toLocaleDateString(locale(), { month: 'long', day: 'numeric' });
+  if (d.getFullYear() === today.getFullYear()) return s;
+  return getLang() === 'zh' ? `${d.getFullYear()}年${s}` : `${s}, ${d.getFullYear()}`;
 }
 
 function slugify(v) {
@@ -102,12 +109,12 @@ function toast(msg) {
 
 function cacheEls() {
   ['setup', 'authView', 'authForm', 'emailInput', 'passwordInput', 'authError',
-    'loginBtn', 'registerBtn', 'resetBtn', 'app', 'scrim', 'sidebar', 'myAvatar',
-    'myName', 'editName', 'logoutBtn', 'statusDot', 'newRoom', 'roomList', 'connText',
-    'openSidebar', 'roomTitle', 'roomMeta', 'typing', 'shareBtn', 'notifyBtn',
-    'messages', 'composer', 'input', 'sendBtn', 'imageBtn', 'imageInput', 'toasts',
-    'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput', 'randomName',
-    'roomModal', 'roomForm', 'roomInput', 'toast']
+    'loginBtn', 'registerBtn', 'resetBtn', 'authLang', 'langBtn', 'app', 'scrim',
+    'sidebar', 'myAvatar', 'myName', 'editName', 'logoutBtn', 'statusDot', 'newRoom',
+    'roomList', 'connText', 'openSidebar', 'roomTitle', 'roomMeta', 'typing', 'shareBtn',
+    'notifyBtn', 'messages', 'composer', 'input', 'sendBtn', 'imageBtn', 'imageInput',
+    'toasts', 'lightbox', 'lightboxImg', 'nameModal', 'nameForm', 'nameInput',
+    'randomName', 'roomModal', 'roomForm', 'roomInput', 'toast']
     .forEach((id) => { els[id] = $(id); });
 }
 
@@ -117,6 +124,9 @@ function isConfigured() {
 
 function boot() {
   cacheEls();
+  initLang();
+  applyI18n();
+  updateLangBtn();
   bindUI();
   refreshNotifyBtn();
 
@@ -137,12 +147,38 @@ function boot() {
       enterChat(user).catch((err) => {
         console.error(err);
         showAuth();
-        showAuthError('Could not get in — check that the database rules are published.');
+        showAuthError(t('err.get.in'));
       });
     } else {
       showAuth();
     }
   });
+}
+
+function updateLangBtn() {
+  [els.langBtn, els.authLang].forEach((btn) => {
+    if (!btn) return;
+    btn.textContent = t('lang.label');
+    btn.title = t('lang.title');
+  });
+  document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
+}
+
+function onToggleLang() {
+  toggleLang();
+  applyI18n();
+  updateLangBtn();
+  refreshNotifyBtn();
+  setStatus(state.status || 'connecting');
+  if (els.app.hidden) {
+    document.title = t('title.login');
+    return;
+  }
+  renderMe();
+  renderRooms();
+  renderMessages();
+  renderTyping();
+  renderPresence();
 }
 
 function showAuth() {
@@ -152,7 +188,7 @@ function showAuth() {
   els.setup.hidden = true;
   els.passwordInput.value = '';
   setAuthBusy(false);
-  document.title = 'Sign in · Fast Chat';
+  document.title = t('title.login');
   els.emailInput.focus();
 }
 
@@ -200,25 +236,27 @@ function showAuthError(msg) {
 function setAuthBusy(busy) {
   els.loginBtn.disabled = busy;
   els.registerBtn.disabled = busy;
-  els.loginBtn.textContent = busy ? 'Working…' : 'Sign in';
+  els.loginBtn.textContent = busy ? t('btn.signin.busy') : t('btn.signin');
 }
+
+const AUTH_ERRORS = {
+  'auth/invalid-email': 'err.invalid.email',
+  'auth/missing-password': 'err.missing.password',
+  'auth/weak-password': 'err.weak.password',
+  'auth/email-already-in-use': 'err.email.in.use',
+  'auth/user-not-found': 'err.user.notfound',
+  'auth/wrong-password': 'err.wrong.password',
+  'auth/invalid-credential': 'err.invalid.credential',
+  'auth/invalid-login-credentials': 'err.invalid.credential',
+  'auth/too-many-requests': 'err.too.many',
+  'auth/network-request-failed': 'err.network',
+  'auth/operation-not-allowed': 'err.not.allowed',
+};
 
 function authErrorMessage(err) {
   const code = (err && err.code) || '';
-  const map = {
-    'auth/invalid-email': 'That email address looks wrong. Use name@example.com',
-    'auth/missing-password': 'Please enter your password',
-    'auth/weak-password': 'Password is too short — at least 6 characters',
-    'auth/email-already-in-use': 'This email is already registered — just hit “Sign in”',
-    'auth/user-not-found': 'No account for this email yet — hit “Create account”',
-    'auth/wrong-password': 'Wrong password, try again',
-    'auth/invalid-credential': 'Email or password is incorrect',
-    'auth/invalid-login-credentials': 'Email or password is incorrect',
-    'auth/too-many-requests': 'Too many attempts — wait a few minutes',
-    'auth/network-request-failed': 'Network problem — check your connection',
-    'auth/operation-not-allowed': 'Email/Password sign-in is not enabled in the Firebase console yet',
-  };
-  return map[code] || ('Sign-in failed: ' + (err && err.message ? err.message : 'unknown error'));
+  if (AUTH_ERRORS[code]) return t(AUTH_ERRORS[code]);
+  return t('err.signin.failed', { msg: err && err.message ? err.message : t('err.unknown') });
 }
 
 async function doAuth(isRegister) {
@@ -227,12 +265,12 @@ async function doAuth(isRegister) {
 
   showAuthError('');
   if (!isEmail(email)) {
-    showAuthError('Enter a valid email address, e.g. name@gmail.com');
+    showAuthError(t('err.email.format'));
     els.emailInput.focus();
     return;
   }
   if (password.length < 6) {
-    showAuthError('Password must be at least 6 characters');
+    showAuthError(t('err.password.length'));
     els.passwordInput.focus();
     return;
   }
@@ -255,12 +293,13 @@ async function doAuth(isRegister) {
 /* ---------- connection & presence ---------- */
 
 function setStatus(s) {
+  state.status = s;
   els.statusDot.dataset.state = s;
   els.connText.textContent = s === 'online'
-    ? 'Connected to Firebase'
+    ? t('status.online')
     : s === 'connecting'
-      ? 'Connecting…'
-      : 'Disconnected — reconnecting…';
+      ? t('status.connecting')
+      : t('status.offline');
 }
 
 function watchConnection() {
@@ -276,10 +315,10 @@ async function attachPresence() {
   if (!state.db || !state.roomId) return;
   const room = state.roomId;
   const p = ref(state.db, `presence/${room}/${state.uid}`);
-  const t = ref(state.db, `typing/${room}/${state.uid}`);
+  const tp = ref(state.db, `typing/${room}/${state.uid}`);
   try {
     await onDisconnect(p).remove();
-    await onDisconnect(t).remove();
+    await onDisconnect(tp).remove();
     await set(p, { name: state.name, at: Date.now() });
   } catch (err) {
     console.warn('[presence]', err);
@@ -301,8 +340,13 @@ function watchRooms() {
   });
 }
 
+function displayName(id, stored) {
+  if (id === 'lobby') return t('room.lobby');
+  return stored || id;
+}
+
 function roomLabel(id) {
-  return id === 'lobby' ? 'Lobby' : id;
+  return displayName(id, '');
 }
 
 async function createRoom(id, name) {
@@ -324,10 +368,10 @@ function joinRoom(id) {
     history.replaceState(null, '', '#' + encodeURIComponent(id));
   }
 
-  if (!state.rooms[id]) createRoom(id, roomLabel(id)).catch(() => {});
+  if (!state.rooms[id]) createRoom(id, id === 'lobby' ? 'Lobby' : id).catch(() => {});
 
   els.messages.replaceChildren();
-  els.roomMeta.textContent = 'Connecting…';
+  els.roomMeta.textContent = t('status.connecting');
   els.typing.textContent = '';
   renderTitle();
 
@@ -352,9 +396,10 @@ function joinRoom(id) {
     if (state.loadedOnce) {
       fresh.forEach((m) => {
         if (m.uid === state.uid) return;
-        const preview = m.img ? '[Image]' : (m.text || '');
-        showToast(m.name || 'Someone', preview);
-        pushNotification(m.name || 'Someone', preview);
+        const who = m.name || t('msg.someone');
+        const preview = m.img ? t('preview.image') : (m.text || '');
+        showToast(who, preview);
+        pushNotification(who, preview);
       });
     }
     state.loadedOnce = true;
@@ -363,7 +408,7 @@ function joinRoom(id) {
     els.messages.replaceChildren();
     const tip = document.createElement('div');
     tip.className = 'empty';
-    tip.textContent = 'Could not load messages — check that the database rules are published.';
+    tip.textContent = t('err.load.messages');
     els.messages.appendChild(tip);
   }));
 
@@ -408,9 +453,9 @@ function renderMe() {
 }
 
 function renderTitle() {
-  const name = state.rooms[state.roomId]?.name || (state.roomId ? roomLabel(state.roomId) : '');
-  els.roomTitle.textContent = name || 'Chat';
-  document.title = name ? `${name} · Fast Chat` : 'Fast Chat · Live chat';
+  const name = state.roomId ? displayName(state.roomId, state.rooms[state.roomId]?.name) : '';
+  els.roomTitle.textContent = name || t('title.chat');
+  document.title = name ? `${name} · Fast Chat` : `Fast Chat · ${t('title.chat')}`;
 }
 
 function renderRooms() {
@@ -419,11 +464,11 @@ function renderRooms() {
     .sort((a, b) => {
       if (a.id === 'lobby') return -1;
       if (b.id === 'lobby') return 1;
-      return (b.lastAt || 0) - (a.lastAt || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'en');
+      return (b.lastAt || 0) - (a.lastAt || 0) || String(a.name || '').localeCompare(String(b.name || ''), locale());
     });
 
   if (state.roomId && !list.some((r) => r.id === state.roomId)) {
-    list.unshift({ id: state.roomId, name: roomLabel(state.roomId) });
+    list.unshift({ id: state.roomId, name: '' });
   }
 
   const frag = document.createDocumentFragment();
@@ -434,7 +479,7 @@ function renderRooms() {
     a.dataset.room = r.id;
 
     const name = document.createElement('strong');
-    name.textContent = r.name || roomLabel(r.id);
+    name.textContent = displayName(r.id, r.name);
 
     const time = document.createElement('span');
     time.className = 'room-time';
@@ -443,8 +488,8 @@ function renderRooms() {
     const prev = document.createElement('span');
     prev.className = 'room-prev';
     prev.textContent = r.last
-      ? `${r.lastBy ? r.lastBy + ': ' : ''}${r.last}`
-      : 'No messages yet';
+      ? `${r.lastBy ? r.lastBy + (getLang() === 'zh' ? '：' : ': ') : ''}${r.last}`
+      : t('room.none');
 
     a.append(name, time, prev);
     if (r.id !== state.roomId && r.lastAt && r.lastAt > (state.seen[r.id] || 0)) {
@@ -460,7 +505,7 @@ function renderRooms() {
 function imageNode(m) {
   const img = document.createElement('img');
   img.className = 'msg-img';
-  img.alt = 'Image';
+  img.alt = t('alt.image');
   img.decoding = 'async';
 
   const cached = state.imgCache.get(m.id);
@@ -499,7 +544,7 @@ function messageEl(m, mine, grouped) {
     meta.className = 'msg-meta';
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = mine ? 'You' : (m.name || 'Someone');
+    who.textContent = mine ? t('msg.you') : (m.name || t('msg.someone'));
     const time = document.createElement('time');
     time.textContent = fmtTime(m.ts);
     meta.append(who, time);
@@ -527,11 +572,11 @@ function renderMessages() {
   if (!state.messages.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    const t = document.createElement('strong');
-    t.textContent = 'No messages yet';
+    const tt = document.createElement('strong');
+    tt.textContent = t('empty.title');
     const s = document.createElement('span');
-    s.textContent = 'Be the first to say hi.';
-    empty.append(t, s);
+    s.textContent = t('empty.sub');
+    empty.append(tt, s);
     frag.appendChild(empty);
   }
 
@@ -564,14 +609,14 @@ function renderMessages() {
 
 function renderPresence() {
   const n = Object.keys(state.presence || {}).length;
-  els.roomMeta.textContent = n ? `${n} online` : 'Just you here';
+  els.roomMeta.textContent = n ? t('presence.online', { n }) : t('presence.alone');
 }
 
 function renderTyping() {
   const now = Date.now();
   const names = Object.entries(state.typing)
     .filter(([uid, v]) => uid !== state.uid && v && now - (v.at || 0) < 6000)
-    .map(([, v]) => v.name || 'Someone');
+    .map(([, v]) => v.name || t('msg.someone'));
 
   if (!names.length) {
     els.typing.textContent = '';
@@ -579,8 +624,8 @@ function renderTyping() {
   }
   const uniq = [...new Set(names)];
   els.typing.textContent = uniq.length === 1
-    ? `${uniq[0]} is typing…`
-    : `${uniq.slice(0, 2).join(', ')} are typing…`;
+    ? t('typing.one', { name: uniq[0] })
+    : t('typing.many', { a: uniq[0], b: uniq[1] });
 }
 
 /* ---------- toasts & notifications ---------- */
@@ -601,12 +646,12 @@ function showToast(name, text) {
 function refreshNotifyBtn() {
   if (!('Notification' in window)) {
     els.notifyBtn.disabled = true;
-    els.notifyBtn.title = 'This browser does not support notifications';
+    els.notifyBtn.title = t('hint.notify.unsupported');
     return;
   }
   const on = state.notify && Notification.permission === 'granted';
   els.notifyBtn.classList.toggle('on', on);
-  els.notifyBtn.title = on ? 'New-message alerts on' : 'Turn on new-message alerts';
+  els.notifyBtn.title = on ? t('hint.notify.on') : t('hint.notify.off');
 }
 
 function pushNotification(name, text) {
@@ -638,10 +683,10 @@ function closeLightbox() {
 function compressImage(file, maxSize, quality) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read the image'));
+    reader.onerror = () => reject(new Error('read'));
     reader.onload = (e) => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Could not decode the image'));
+      img.onerror = () => reject(new Error('decode'));
       img.onload = () => {
         let { width, height } = img;
         const scale = Math.min(1, maxSize / Math.max(width, height));
@@ -653,7 +698,7 @@ function compressImage(file, maxSize, quality) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
         canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('Compression failed'))),
+          (blob) => (blob ? resolve(blob) : reject(new Error('compress'))),
           'image/jpeg',
           quality,
         );
@@ -668,7 +713,7 @@ function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Could not convert the image'));
+    reader.onerror = () => reject(new Error('convert'));
     reader.readAsDataURL(blob);
   });
 }
@@ -677,18 +722,18 @@ async function sendImage(file) {
   if (!file || !state.db || !state.roomId) return;
   els.imageBtn.disabled = true;
   els.sendBtn.disabled = true;
-  toast('Processing image…');
+  toast(t('toast.processing'));
 
   try {
     let blob = await compressImage(file, 1080, 0.78);
     if (blob.size > MAX_IMAGE_BYTES) blob = await compressImage(file, 700, 0.6);
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error('Image is too large — try a smaller one');
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error(t('toast.too.large'));
 
     const dataUrl = await blobToDataUrl(blob);
     const msgRef = push(ref(state.db, `rooms/${state.roomId}/messages`));
     const id = msgRef.key;
 
-    // write the image first, then the message, so the message never shows an empty bubble
+    // image first, then the message, so a bubble never shows up empty
     await set(ref(state.db, `images/${id}`), dataUrl);
     await set(msgRef, {
       uid: state.uid,
@@ -698,12 +743,12 @@ async function sendImage(file) {
       ts: serverTimestamp(),
     });
     update(ref(state.db, `roomList/${state.roomId}`), {
-      last: '[Image]',
+      last: t('preview.image'),
       lastBy: state.name,
       lastAt: serverTimestamp(),
     }).catch(() => {});
   } catch (err) {
-    toast('Image send failed: ' + (err?.message || 'please try again'));
+    toast(t('toast.image.failed', { msg: err?.message || t('toast.try.again') }));
   } finally {
     els.imageBtn.disabled = false;
     els.sendBtn.disabled = false;
@@ -714,17 +759,17 @@ async function sendImage(file) {
 /* ---------- sending ---------- */
 
 function autosize() {
-  const t = els.input;
-  t.style.height = 'auto';
-  t.style.height = Math.min(t.scrollHeight, 140) + 'px';
+  const ta = els.input;
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, 140) + 'px';
 }
 
 function markTyping() {
   if (!state.db || !state.roomId) return;
-  const t = ref(state.db, `typing/${state.roomId}/${state.uid}`);
-  set(t, { name: state.name, at: Date.now() }).catch(() => {});
+  const tp = ref(state.db, `typing/${state.roomId}/${state.uid}`);
+  set(tp, { name: state.name, at: Date.now() }).catch(() => {});
   clearTimeout(state.typingTimer);
-  state.typingTimer = setTimeout(() => { remove(t).catch(() => {}); }, 2600);
+  state.typingTimer = setTimeout(() => { remove(tp).catch(() => {}); }, 2600);
 }
 
 function clearTyping() {
@@ -737,7 +782,7 @@ async function sendMessage() {
   const text = els.input.value.trim();
   if (!text || !state.db || !state.roomId) return;
   if (text.length > MAX_LEN) {
-    toast(`Up to ${MAX_LEN} characters`);
+    toast(t('toast.max', { n: MAX_LEN }));
     return;
   }
 
@@ -761,7 +806,7 @@ async function sendMessage() {
   } catch (err) {
     els.input.value = text;
     autosize();
-    toast('Send failed: ' + (err?.message || 'check the database rules'));
+    toast(t('toast.send.failed', { msg: err?.message || t('toast.check.rules') }));
   } finally {
     els.sendBtn.disabled = false;
     els.input.focus();
@@ -800,16 +845,19 @@ function bindUI() {
 
   els.registerBtn.addEventListener('click', () => doAuth(true));
 
+  els.authLang.addEventListener('click', onToggleLang);
+  els.langBtn.addEventListener('click', onToggleLang);
+
   els.resetBtn.addEventListener('click', async () => {
     const email = els.emailInput.value.trim();
     if (!isEmail(email)) {
-      showAuthError('Type a valid email first, then tap “Forgot password?”');
+      showAuthError(t('err.reset.first'));
       els.emailInput.focus();
       return;
     }
     try {
       await sendPasswordResetEmail(state.auth, email);
-      showAuthError('Reset link sent to ' + email + ' — open it to set a new password.');
+      showAuthError(t('reset.sent', { email }));
     } catch (err) {
       showAuthError(authErrorMessage(err));
     }
@@ -829,7 +877,9 @@ function bindUI() {
   });
 
   els.randomName.addEventListener('click', () => {
-    const a = ['Night Owl', 'Pixel Cat', 'Little Potato', 'Sea Breeze', 'Coffee First', 'Blue Flash', 'Lemon Soda', 'Insomniac'];
+    const a = getLang() === 'zh'
+      ? ['路过的猫', '深夜写码人', '一颗土豆', '海边的风', '摸鱼专员', '蓝色闪电', '橘子汽水', '不困星人']
+      : ['Night Owl', 'Pixel Cat', 'Little Potato', 'Sea Breeze', 'Coffee First', 'Blue Flash', 'Lemon Soda', 'Insomniac'];
     els.nameInput.value = a[Math.floor(Math.random() * a.length)] + ' ' + Math.floor(Math.random() * 90 + 10);
     els.nameInput.focus();
   });
@@ -853,7 +903,7 @@ function bindUI() {
     if (!name) { els.roomInput.focus(); return; }
     const id = slugify(name);
     closeModal('roomModal');
-    if (!state.rooms[id]) createRoom(id, name).catch((err) => toast('Could not create room: ' + err.message));
+    if (!state.rooms[id]) createRoom(id, name).catch((err) => toast(t('toast.create.failed', { msg: err.message })));
     joinRoom(id);
   });
 
@@ -875,7 +925,7 @@ function bindUI() {
     const url = location.href;
     try {
       await navigator.clipboard.writeText(url);
-      toast('Invite link copied');
+      toast(t('toast.copied'));
     } catch (err) {
       toast(url);
     }
@@ -883,21 +933,21 @@ function bindUI() {
 
   els.notifyBtn.addEventListener('click', async () => {
     if (!('Notification' in window)) {
-      toast('This browser does not support system notifications; in-page toasts still work');
+      toast(t('toast.notify.unsupported'));
       return;
     }
     if (state.notify && Notification.permission === 'granted') {
       state.notify = false;
       localStorage.setItem(NOTIFY_KEY, 'off');
       refreshNotifyBtn();
-      toast('New-message alerts off');
+      toast(t('toast.notify.off'));
       return;
     }
     const perm = await Notification.requestPermission();
     state.notify = perm === 'granted';
     localStorage.setItem(NOTIFY_KEY, state.notify ? 'on' : 'off');
     refreshNotifyBtn();
-    toast(state.notify ? 'Alerts on — you will be notified of new messages' : 'Permission denied — in-page toasts still work');
+    toast(state.notify ? t('toast.notify.on') : t('toast.notify.denied'));
   });
 
   els.imageBtn.addEventListener('click', () => els.imageInput.click());
