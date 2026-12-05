@@ -118,25 +118,38 @@ const DICT = {
   'toast.notify.denied': ['Permission denied — in-page toasts still work', '未获得授权，页面内弹窗仍然可用'],
 
   /* misc */
-  'lang.label': ['EN', '中文'],
-  'lang.title': ['Switch to English', '切换到中文'],
+  'lang.label': ['中文', 'EN'],
+  'lang.title': ['切换到中文', 'Switch to English'],
 };
 
 let current = 'zh';
+
+function readSaved() {
+  try {
+    return localStorage.getItem('fastchat.lang');
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeSaved(lang) {
+  try {
+    localStorage.setItem('fastchat.lang', lang);
+  } catch (e) { /* storage blocked — language still switches for this page */ }
+}
 
 export function getLang() {
   return current;
 }
 
 export function initLang() {
-  const saved = localStorage.getItem('fastchat.lang');
-  current = saved === 'en' ? 'en' : 'zh';
+  current = readSaved() === 'en' ? 'en' : 'zh';
   return current;
 }
 
 export function setLang(lang) {
   current = lang === 'en' ? 'en' : 'zh';
-  localStorage.setItem('fastchat.lang', current);
+  writeSaved(current);
   document.documentElement.lang = current === 'zh' ? 'zh-CN' : 'en';
   return current;
 }

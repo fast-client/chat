@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0f1117" />
-<title>Fast Chat · Live chat</title>
-<link rel="stylesheet" href="assets/style.css" />
-<link rel="stylesheet" href="assets/auth.css" />
+<title>Fast Chat · 实时聊天</title>
+<link rel="stylesheet" href="assets/style.css?v=5" />
+<link rel="stylesheet" href="assets/auth.css?v=5" />
 </head>
 <body>
 
@@ -24,7 +24,7 @@
       <span class="logo-dot"></span>
       <strong>Fast Chat</strong>
       <span class="spacer"></span>
-      <button class="link" id="authLang" type="button" data-i18n="lang.label" data-i18n-title="lang.title">中文</button>
+      <button class="link" id="authLang" type="button" data-i18n="lang.label" data-i18n-title="lang.title">EN</button>
     </div>
     <h1 data-i18n="auth.title">Sign in to chat</h1>
     <p class="auth-sub" data-i18n="auth.sub">Use your email and password. First time here? Hit “Create account”.</p>
@@ -87,7 +87,7 @@
         <span id="roomMeta">—</span>
       </div>
       <span class="typing" id="typing"></span>
-      <button class="icon-btn" id="langBtn" type="button" data-i18n="lang.label" data-i18n-title="lang.title">中文</button>
+      <button class="icon-btn" id="langBtn" type="button" data-i18n="lang.label" data-i18n-title="lang.title">EN</button>
       <button class="icon-btn" id="notifyBtn" type="button" data-i18n-title="hint.notify" title="New-message alerts">🔔</button>
       <button class="icon-btn" id="shareBtn" type="button" data-i18n-title="hint.share" title="Copy invite link">⤴</button>
     </header>
@@ -137,6 +137,6 @@
   <div class="toast" id="toast" hidden></div>
 </div>
 
-<script type="module" src="assets/app.js"></script>
+<script type="module" src="assets/app.js?v=5"></script>
 </body>
 </html>
