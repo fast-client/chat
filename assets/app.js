@@ -33,10 +33,6 @@ import {
 import { firebaseConfig } from './firebase-config.js';
 import { t, initLang, getLang, setLang, applyI18n } from './i18n.js?v=6';
 
-/* ------------------------------------------------------------------ */
-/* boot                                                                */
-/* ------------------------------------------------------------------ */
-
 const configured = firebaseConfig && firebaseConfig.databaseURL && firebaseConfig.apiKey;
 
 let app = null;
@@ -64,18 +60,14 @@ const state = {
   unsubPresence: null,
   unsubStatus: null,
   typingTimer: null,
+  toastTimer: null,
   lastTypingSent: 0,
-  seenCount: 0,
   sending: false,
 };
 
 const MAX_CHARS = 1000;
 const MAX_IMAGE_CHARS = 900000;
 const BUBBLE_LIMIT = 200;
-
-/* ------------------------------------------------------------------ */
-/* small helpers                                                       */
-/* ------------------------------------------------------------------ */
 
 function $(id) {
   return document.getElementById(id);
@@ -103,12 +95,14 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-/** Only http(s) URLs are rendered as images. */
 function safeUrl(u) {
   return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : '';
 }
 
-/** Turn a base64 payload into a data URL, refusing anything that is not an image. */
+function safeDataUrl(u) {
+  return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
+}
+
 function imageSrc(b64) {
   if (!b64 || typeof b64 !== 'string') return '';
   if (b64.startsWith('data:image/')) return safeDataUrl(b64);
@@ -117,10 +111,6 @@ function imageSrc(b64) {
   if (b64.startsWith('R0lGOD')) return 'data:image/gif;base64,' + b64;
   if (b64.startsWith('UklGR')) return 'data:image/webp;base64,' + b64;
   return '';
-}
-
-function safeDataUrl(u) {
-  return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
 }
 
 function initial(name) {
@@ -155,6 +145,12 @@ function fmtDay(ts) {
   if (dayKey(ts) === dayKey(now.getTime())) return t('day.today');
   if (dayKey(ts) === dayKey(y.getTime())) return t('day.yesterday');
   return d.toLocaleDateString(getLang() === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
+}
+
+/** Label shown for a room. The built-in lobby follows the UI language. */
+function roomLabel(id, room) {
+  if (id === 'lobby') return t('room.lobby');
+  return (room && room.name) || id;
 }
 
 function randomName() {
@@ -201,10 +197,6 @@ function closeModal(id) {
   if (m) m.hidden = true;
 }
 
-/* ------------------------------------------------------------------ */
-/* connection status                                                   */
-/* ------------------------------------------------------------------ */
-
 function setStatus(mode) {
   state.status = mode;
   if (els.statusDot) els.statusDot.dataset.state = mode;
@@ -214,10 +206,6 @@ function setStatus(mode) {
     els.connText.textContent = t(els.connText.dataset.i18n);
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* language                                                            */
-/* ------------------------------------------------------------------ */
 
 function updateLangUI() {
   const zh = getLang() === 'zh';
@@ -249,10 +237,6 @@ function onSetLang(lang) {
   }
   closeModal('settingsModal');
 }
-
-/* ------------------------------------------------------------------ */
-/* auth                                                                */
-/* ------------------------------------------------------------------ */
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -353,10 +337,6 @@ async function doReset() {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* user profile                                                        */
-/* ------------------------------------------------------------------ */
-
 function myName() {
   let saved = '';
   try { saved = localStorage.getItem('fastchat.name') || ''; } catch (e) { /* ignore */ }
@@ -379,16 +359,12 @@ async function saveName(name) {
     try { await updateProfile(state.user, { displayName: clean }); } catch (e) { /* ignore */ }
   }
   renderMe();
-  if (state.roomId) {
+  if (state.roomId && state.user) {
     touchPresence(state.roomId);
     const p = ref(db, `presence/${state.roomId}/${state.user.uid}`);
     update(p, { name: clean, at: serverTimestamp() }).catch(() => {});
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* presence & rooms                                                    */
-/* ------------------------------------------------------------------ */
 
 function touchPresence(roomId) {
   if (!state.user || !roomId) return;
@@ -398,17 +374,20 @@ function touchPresence(roomId) {
 }
 
 function ensureRoom(roomId) {
-  const name = roomId;
-  const info = ref(db, `rooms/${roomId}/info`);
-  get(info).then((snap) => {
+  get(ref(db, `rooms/${roomId}/info`)).then((snap) => {
     if (!snap.exists()) {
-      set(info, {
-        name,
+      set(ref(db, `rooms/${roomId}/info`), {
+        name: roomId === 'lobby' ? 'Lobby' : roomId,
         createdBy: myName(),
         createdAt: serverTimestamp(),
       }).catch(() => {});
+    }
+  }).catch(() => {});
+
+  get(ref(db, `roomList/${roomId}`)).then((snap) => {
+    if (!snap.exists()) {
       set(ref(db, `roomList/${roomId}`), {
-        name,
+        name: roomId === 'lobby' ? 'Lobby' : roomId,
         createdBy: myName(),
         lastAt: Date.now(),
       }).catch(() => {});
@@ -435,7 +414,7 @@ function renderRooms() {
     btn.dataset.room = id;
     const count = Object.keys(state.presence[id] || {}).length;
     btn.innerHTML = `
-      <span class="room-name">${escapeHtml(room.name || id)}</span>
+      <span class="room-name">${escapeHtml(roomLabel(id, room))}</span>
       <span class="room-dot" ${count ? '' : 'hidden'}></span>`;
     btn.addEventListener('click', () => joinRoom(id));
     els.roomList.appendChild(btn);
@@ -448,8 +427,8 @@ function renderPresence() {
   const n = Object.keys(row).length;
   const online = n <= 1 ? t('presence.alone') : t('presence.online', { n });
   const room = state.rooms[state.roomId] || {};
-  els.roomMeta.textContent = `${room.name || state.roomId} · ${online}`;
-  const title = room.name || state.roomId;
+  const title = roomLabel(state.roomId, room);
+  els.roomMeta.textContent = `${title} · ${online}`;
   els.roomTitle.textContent = title;
   document.title = `${title} · Fast Chat`;
 }
@@ -457,8 +436,9 @@ function renderPresence() {
 function renderTyping() {
   const row = state.typing[state.roomId] || {};
   const now = Date.now();
+  const uid = state.user && state.user.uid;
   const names = Object.values(row)
-    .filter((v) => v && now - (v.at || 0) < 6000 && v.uid !== state.user.uid)
+    .filter((v) => v && now - (v.at || 0) < 6000 && v.uid !== uid)
     .map((v) => v.name || t('msg.someone'));
   if (!names.length) {
     els.typing.textContent = '';
@@ -469,25 +449,26 @@ function renderTyping() {
     : t('typing.many', { a: names[0], b: names[1] });
 }
 
-/* ------------------------------------------------------------------ */
-/* messages                                                            */
-/* ------------------------------------------------------------------ */
-
-function bubbleHtml(msg) {
+function bubbleHtml(msg, grouped) {
   const mine = msg.uid === (state.user && state.user.uid);
   const name = msg.name || t('msg.someone');
   const img = imageSrc(msg.img) || safeUrl(msg.img);
   const text = escapeHtml(msg.text || '');
   return `
-    <div class="bubble ${mine ? 'mine' : ''}" data-id="${msg.id}">
-      ${mine ? '' : `<div class="bubble-name">${escapeHtml(name)}</div>`}
-      ${img ? `<img class="bubble-img" src="${img}" alt="${t('alt.image')}" loading="lazy" data-full="${img}" />` : ''}
-      ${text ? `<div class="bubble-text">${text}</div>` : ''}
-      <div class="bubble-time">${fmtTime(msg.ts)}</div>
+    <div class="msg ${mine ? 'mine' : ''}${grouped ? ' grouped' : ''}">
+      <span class="avatar" style="background:${avatarColor(name)}">${escapeHtml(initial(name))}</span>
+      <div class="msg-body">
+        <div class="msg-meta">
+          <span class="who">${mine ? t('msg.you') : escapeHtml(name)}</span>
+          <span>${fmtTime(msg.ts)}</span>
+        </div>
+        ${img ? `<img class="msg-img" src="${img}" alt="${t('alt.image')}" loading="lazy" data-full="${img}" />` : ''}
+        ${text ? `<div class="bubble">${text}</div>` : ''}
+      </div>
     </div>`;
 }
 
-function renderMessages() {
+function paintMessages() {
   const rows = Object.values(state.messages).sort((a, b) => (a.ts || 0) - (b.ts || 0));
   els.messages.innerHTML = '';
 
@@ -500,20 +481,27 @@ function renderMessages() {
   }
 
   let lastDay = '';
+  let prevUid = '';
+  let prevTs = 0;
+
   rows.forEach((m) => {
-    const dk = dayKey(m.ts || Date.now());
+    const ts = m.ts || Date.now();
+    const dk = dayKey(ts);
     if (dk !== lastDay) {
       lastDay = dk;
-      const div = document.createElement('div');
-      div.className = 'day-sep';
-      div.textContent = fmtDay(m.ts || Date.now());
-      els.messages.appendChild(div);
+      const sep = document.createElement('div');
+      sep.className = 'day';
+      sep.textContent = fmtDay(ts);
+      els.messages.appendChild(sep);
+      prevUid = '';
     }
+    const grouped = prevUid === m.uid && ts - prevTs < 300000;
     const wrap = document.createElement('div');
-    wrap.innerHTML = bubbleHtml(m);
+    wrap.innerHTML = bubbleHtml(m, grouped);
     els.messages.appendChild(wrap.firstElementChild);
+    prevUid = m.uid;
+    prevTs = ts;
   });
-  scrollToBottom(false);
 }
 
 function scrollToBottom(smooth) {
@@ -525,31 +513,16 @@ function nearBottom() {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
 }
 
-function onNewMessage(msg) {
-  const shouldStick = nearBottom() || msg.uid === (state.user && state.user.uid);
-  const rows = Object.values(state.messages).sort((a, b) => (a.ts || 0) - (b.ts || 0));
-  els.messages.innerHTML = '';
-  if (!rows.length) return renderMessages();
-  let lastDay = '';
-  rows.forEach((m) => {
-    const dk = dayKey(m.ts || Date.now());
-    if (dk !== lastDay) {
-      lastDay = dk;
-      const div = document.createElement('div');
-      div.className = 'day-sep';
-      div.textContent = fmtDay(m.ts || Date.now());
-      els.messages.appendChild(div);
-    }
-    const wrap = document.createElement('div');
-    wrap.innerHTML = bubbleHtml(m);
-    els.messages.appendChild(wrap.firstElementChild);
-  });
-  if (shouldStick) scrollToBottom(true);
+function renderMessages() {
+  paintMessages();
+  scrollToBottom(false);
 }
 
-/* ------------------------------------------------------------------ */
-/* room switching                                                      */
-/* ------------------------------------------------------------------ */
+function onNewMessage() {
+  const stick = nearBottom();
+  paintMessages();
+  if (stick) scrollToBottom(true);
+}
 
 function stopMessages() {
   if (state.unsubMessages) { state.unsubMessages(); state.unsubMessages = null; }
@@ -560,8 +533,7 @@ function stopMessages() {
 function joinRoom(roomId) {
   if (!roomId) return;
   if (state.roomId && state.user) {
-    const old = ref(db, `presence/${state.roomId}/${state.user.uid}`);
-    remove(old).catch(() => {});
+    remove(ref(db, `presence/${state.roomId}/${state.user.uid}`)).catch(() => {});
     remove(ref(db, `typing/${state.roomId}/${state.user.uid}`)).catch(() => {});
   }
 
@@ -574,6 +546,7 @@ function joinRoom(roomId) {
   ensureRoom(roomId);
   renderRooms();
   renderPresence();
+  renderMessages();
   stopMessages();
 
   const msgsQ = query(ref(db, `rooms/${roomId}/messages`), limitToLast(BUBBLE_LIMIT));
@@ -590,13 +563,15 @@ function joinRoom(roomId) {
     const isNew = !state.messages[msg.id];
     state.messages[msg.id] = msg;
     if (isNew) {
-      onNewMessage(msg);
-      if (msg.uid !== (state.user && state.user.uid)) {
-        if (!nearBottom()) floatToast(msg.img ? t('preview.image') : msg.text, msg.name);
+      const foreign = msg.uid !== (state.user && state.user.uid);
+      const wasNear = nearBottom();
+      onNewMessage();
+      if (foreign) {
+        if (!wasNear) floatToast(msg.img ? t('preview.image') : msg.text, msg.name);
         notifySystem(msg);
       }
     }
-  }, (err) => {
+  }, () => {
     toast(t('err.load.messages'));
   });
 
@@ -616,10 +591,6 @@ function joinRoom(roomId) {
   els.sidebar.classList.remove('open');
   setTimeout(() => els.input.focus(), 80);
 }
-
-/* ------------------------------------------------------------------ */
-/* notifications                                                       */
-/* ------------------------------------------------------------------ */
 
 function notifyEnabled() {
   try { return localStorage.getItem('fastchat.notify') === 'on'; } catch (e) { return false; }
@@ -645,10 +616,6 @@ function notifySystem(msg) {
     n.onclick = () => { window.focus(); n.close(); };
   } catch (e) { /* ignore */ }
 }
-
-/* ------------------------------------------------------------------ */
-/* images                                                              */
-/* ------------------------------------------------------------------ */
 
 function compressImage(file) {
   return new Promise((resolve, reject) => {
@@ -692,16 +659,14 @@ async function sendImage(file) {
     const dataUrl = await compressImage(file);
     await pushMessage({ text: '', img: dataUrl });
   } catch (err) {
-    toast(err && err.message === 'too large' ? t('toast.too.large') : t('toast.image.failed', { msg: (err && err.message) || t('toast.try.again') }));
+    toast(err && err.message === 'too large'
+      ? t('toast.too.large')
+      : t('toast.image.failed', { msg: (err && err.message) || t('toast.try.again') }));
   } finally {
     state.sending = false;
     els.imageInput.value = '';
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* sending                                                             */
-/* ------------------------------------------------------------------ */
 
 async function pushMessage(payload) {
   if (!state.roomId || !state.user) return;
@@ -713,12 +678,10 @@ async function pushMessage(payload) {
     img: payload.img || '',
     ts: Date.now(),
   };
-  const listRef = ref(db, `rooms/${roomId}/messages`);
-  const newRef = push(listRef);
+  const newRef = push(ref(db, `rooms/${roomId}/messages`));
   try {
     await set(newRef, msg);
     update(ref(db, `roomList/${roomId}`), {
-      name: (state.rooms[roomId] && state.rooms[roomId].name) || roomId,
       last: msg.img ? t('preview.image') : msg.text.slice(0, 40),
       lastBy: msg.name,
       lastAt: Date.now(),
@@ -737,10 +700,6 @@ async function sendText() {
   await pushMessage({ text });
   clearTyping();
 }
-
-/* ------------------------------------------------------------------ */
-/* typing indicator                                                    */
-/* ------------------------------------------------------------------ */
 
 function autoGrow() {
   els.input.style.height = 'auto';
@@ -764,10 +723,6 @@ function clearTyping() {
   if (!state.roomId || !state.user) return;
   remove(ref(db, `typing/${state.roomId}/${state.user.uid}`)).catch(() => {});
 }
-
-/* ------------------------------------------------------------------ */
-/* ui wiring                                                           */
-/* ------------------------------------------------------------------ */
 
 function bindUI() {
   els.authForm.addEventListener('submit', (e) => {
@@ -820,7 +775,7 @@ function bindUI() {
 
   els.roomForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const raw = els.roomInput.value.trim().replace(/[#./$\[\]]/g, '').slice(0, 20);
+    const raw = els.roomInput.value.trim().replace(/[#./$[\]]/g, '').slice(0, 20);
     if (!raw) return;
     const id = raw.toLowerCase().replace(/\s+/g, '-');
     try {
@@ -903,7 +858,7 @@ function bindUI() {
   });
 
   els.messages.addEventListener('click', (e) => {
-    const img = e.target.closest('.bubble-img');
+    const img = e.target.closest('.msg-img');
     if (!img) return;
     const full = img.dataset.full;
     if (!full) return;
@@ -930,10 +885,6 @@ function bindUI() {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* auth state                                                          */
-/* ------------------------------------------------------------------ */
-
 function showApp(user) {
   state.user = user;
   els.authView.hidden = true;
@@ -953,9 +904,8 @@ function showApp(user) {
     || 'lobby';
   joinRoom(wanted);
 
-  const connectedRef = ref(db, '.info/connected');
   if (state.unsubStatus) state.unsubStatus();
-  state.unsubStatus = onValue(connectedRef, (snap) => {
+  state.unsubStatus = onValue(ref(db, '.info/connected'), (snap) => {
     const ok = snap.val() === true;
     setStatus(ok ? 'online' : 'offline');
     if (ok && state.roomId) touchPresence(state.roomId);
@@ -976,10 +926,6 @@ function showAuth() {
   els.passwordInput.value = '';
   setAuthBusy(false);
 }
-
-/* ------------------------------------------------------------------ */
-/* start                                                               */
-/* ------------------------------------------------------------------ */
 
 function boot() {
   cacheEls();
