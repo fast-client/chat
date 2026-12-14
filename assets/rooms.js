@@ -10,4 +10,5 @@
 export const ROOMS = [
   { id: 'lobby', name: 'Lobby', zh: '大厅' },
   { id: 'general', name: 'General', zh: '综合' },
+  { id: 'school', name: 'School Room', zh: '学校房间' },
 ];
